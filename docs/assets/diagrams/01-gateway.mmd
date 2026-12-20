@@ -1,0 +1,22 @@
+flowchart TB
+    app["Agent 应用<br/>配置工具 UUID"] -->|初始化| check["批量校验接口<br/>resolve"]
+    client["Kora · MCPBridge<br/>其他 MCP 客户端"] -->|发现与调用| entry["网关 /mcp<br/>协议外层检查"]
+    cli["配置文件与本地命令<br/>启动补缺 · 显式导入"] --> reg["工具登记<br/>校验 · 确认 · 写入"]
+    ui["部署者管理页与 API<br/>托管发布 · 启停"] --> reg
+    ui -->|分页读取| store[("PostgreSQL<br/>分组 · 来源 · 工具")]
+    check --> query["按 ID 批查，按名称发现与调用<br/>核对工具与分组开关"]
+    entry --> query
+    query -.-> auth["独立认证鉴权<br/>第四阶段"]
+    query --> dispatch["仅 tools/call<br/>按 kind 选择执行方式"]
+    query --> store
+    reg -->|保存记录| store
+    dispatch --> local["本地工具<br/>时间 · 计算 · 搜索<br/>网页 · 文档"]
+    dispatch --> mcp["远程 MCP 服务<br/>tools/call"]
+    dispatch --> http["普通 HTTP 服务<br/>REST · OpenAPI 映射"]
+    dispatch --> db["只读数据源<br/>参数化查询"]
+    classDef core fill:#e2f1ff,stroke:#2670b6,color:#103d61
+    classDef later fill:#f3ecff,stroke:#7756bd,color:#492c77
+    classDef target fill:#dcf5ef,stroke:#168472,color:#075346
+    class check,entry,query,reg,dispatch core
+    class auth later
+    class local,mcp,http,db target

@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kora-mcp"
+version = "1.5.0"
+description = "MCP gateway for local tools, HTTP APIs, PostgreSQL and remote MCP servers."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp==1.30.0",
+    "cryptography>=46,<52",
+    "httpx>=0.27.1,<1",
+    "httpx-sse>=0.4.3,<1",
+    "simplejson>=3.20,<4",
+    "starlette>=0.48,<2",
+    "uvicorn>=0.31.1,<1",
+    "psycopg[binary,pool]>=3.2,<4",
+    "PyYAML>=6.0,<7",
+    "pydantic>=2.14,<3",
+    "jsonschema>=4.23,<5",
+    "anyio>=4,<5",
+    "tzdata>=2025.1",
+    "referencing>=0.35,<1",
+    "httpcore>=1.0.9,<2",
+    "pypdf>=6.8.0,<8",
+    "defusedxml>=0.7.1,<1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.9"]
+
+[project.scripts]
+kora-mcp = "kora_mcp_cli.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+kora_mcp_server = ["api/static/*.html", "api/static/*.svg", "api/static/*.css", "api/static/*.js"]
+kora_mcp_store = ["migrations/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

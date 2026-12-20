@@ -1,0 +1,138 @@
+openapi: 3.1.0
+info:
+  title: kora-mcp 公开工具目录
+  version: 1.0.0
+  description: |
+    仅向受信服务开放。已配置 MCP_TOKEN 时必须携带对应的 Bearer 令牌。
+    提供公开摘要、单项已发布参数声明和全局开关。运行前按 ID 批查见 resolve.openapi.yaml。
+servers:
+  - url: /admin/v1
+security:
+  - clientToken: []
+  - {}
+paths:
+  /tools:
+    get:
+      operationId: listPublicTools
+      summary: 按公开名称和说明搜索，包含停用工具和写入工具
+      parameters:
+        - {in: query, name: q, schema: {type: string, maxLength: 120}}
+        - {in: query, name: group_name, schema: {$ref: '#/components/schemas/Name'}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {in: query, name: cursor, schema: {type: string, minLength: 1, maxLength: 8192}}
+      responses:
+        '401': {description: 客户端令牌缺失、错误或重复}
+        '200':
+          description: 仅发布过的工具。保持筛选条件并原样传回下页游标
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Summary'}}
+                  next_cursor: {type: [string, 'null']}
+        '400': {description: 查询参数重复、含未开放的筛选字段或游标失效}
+        '413': {description: 当前页过大，请降低 limit}
+  /tools/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    get:
+      operationId: getPublicTool
+      summary: 查询当前公开工具详情和启停条件
+      parameters:
+        - in: query
+          name: include_schema
+          description: 为 true 时返回已发布的输入声明和上游提供的输出声明。停用工具仍可查看，不代表工具可调用。不会读取待发布变更。
+          schema: {type: boolean, default: false}
+      responses:
+        '401': {description: 客户端令牌缺失、错误或重复}
+        '200':
+          description: 工具公开详情
+          headers:
+            ETag: {required: true, schema: {$ref: '#/components/schemas/Tag'}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+        '400': {description: 查询参数重复、不受支持或取值无效}
+        '404': {description: 工具不存在或所请求的定义无法公开}
+        '413': {description: 详情超过网关响应上限}
+    patch:
+      operationId: switchPublicTool
+      summary: 切换全局开关，影响所有绑定
+      parameters:
+        - {in: header, name: If-Match, required: true, schema: {$ref: '#/components/schemas/Tag'}}
+        - in: header
+          name: If-Source-Match
+          description: 详情含 source_etag 时必传，值只能用于该工具
+          schema: {$ref: '#/components/schemas/Tag'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        '401': {description: 客户端令牌缺失、错误或重复}
+        '204':
+          description: 成功，无正文
+          headers:
+            ETag: {required: true, schema: {$ref: '#/components/schemas/Tag'}}
+        '400': {description: 只允许 enabled 布尔字段}
+        '404': {description: 工具不存在或未公开}
+        '412': {description: 条件失效，请刷新并重新核对}
+        '428': {description: 缺少必需的启停条件}
+components:
+  securitySchemes:
+    clientToken:
+      type: http
+      scheme: bearer
+      description: 由部署方通过 MCP_TOKEN 配置。只在未配置客户端令牌的回环监听上允许匿名访问。
+  schemas:
+    Id: {type: string, format: uuid}
+    Name: {type: string, pattern: '^[A-Za-z0-9_-]{1,64}$'}
+    Tag: {type: string, pattern: '^"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"$'}
+    Config:
+      type: object
+      additionalProperties: false
+      required: [kind, group_name, description, enabled, side_effects]
+      properties:
+        kind: {type: string, enum: [local, http, mcp, database]}
+        group_name: {$ref: '#/components/schemas/Name'}
+        description: {type: string}
+        enabled: {type: boolean}
+        side_effects: {type: boolean}
+        input_schema:
+          type: object
+          description: 请求 include_schema=true 时返回。空 properties 表示未列出具名输入字段。
+        output_schema:
+          type: object
+          description: 请求 include_schema=true 且工具声明返回结构时返回。未提供不代表执行后没有数据。
+    Detail:
+      type: object
+      additionalProperties: false
+      required: [id, name, config]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        config: {$ref: '#/components/schemas/Config'}
+        source_etag: {$ref: '#/components/schemas/Tag'}
+    Summary:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind, group_name, description, enabled, side_effects, etag]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        kind: {$ref: '#/components/schemas/Config/properties/kind'}
+        group_name: {$ref: '#/components/schemas/Name'}
+        description: {type: string}
+        enabled: {type: boolean}
+        side_effects: {type: boolean}
+        etag: {$ref: '#/components/schemas/Tag'}
+        source_etag: {$ref: '#/components/schemas/Tag'}

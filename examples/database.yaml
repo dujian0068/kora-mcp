@@ -1,0 +1,38 @@
+# Register only after approving this source in MCP_DATABASE_BINDINGS, for example
+# {"inventory_db":{"endpoint_ref":"env:INVENTORY_DSN","max_rows":100,"timeout_ms":3000,"queries":{"inventory_by_sku":{"schema":"public","table":"inventory","columns":["sku","warehouse","quantity"],"filters":["sku"]}}}}
+# Set INVENTORY_DSN on the gateway to a separate read-only PostgreSQL account.
+groups:
+  inventory:
+    enabled: true
+sources:
+  inventory_db:
+    kind: database
+    endpoint_ref: env:INVENTORY_DSN
+tools:
+  inventory_by_sku:
+    kind: database
+    group_name: inventory
+    source_key: inventory_db
+    enabled: false
+    description: 按商品编码查询各仓库库存，返回列名、行数据、行数与截断标记。
+    timeout_ms: 3000
+    side_effects: false
+    input_schema:
+      type: object
+      properties:
+        sku: {type: string}
+      required: [sku]
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        columns: {type: array, items: {type: string}}
+        rows: {type: array, items: {type: array}}
+        row_count: {type: integer, minimum: 0}
+        truncated: {type: boolean}
+      required: [columns, rows, row_count, truncated]
+      additionalProperties: false
+    target:
+      query_id: inventory_by_sku
+      params: {sku: sku}
+      max_rows: 2

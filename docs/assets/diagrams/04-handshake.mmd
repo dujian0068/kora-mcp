@@ -1,0 +1,35 @@
+sequenceDiagram
+    autonumber
+    participant A as Agent 应用
+    participant B as Kora MCPBridge
+    participant G as kora-mcp 网关
+    participant D as PostgreSQL
+    A->>G: POST /agent/v1/tools/resolve · 预选 UUID
+    G->>D: 查询指定 UUID 并核对当前状态
+    D-->>G: 仅返回满足条件的已选记录
+    G->>G: 检查路由并按请求顺序补齐无效项
+    G-->>A: all_valid 与逐项结果
+    Note over A,G: 校验不执行业务工具，不探测上游
+    alt 缺少必选工具
+        A->>A: 提示缺失名称，停止相关初始化
+    else 必选项可用
+        A->>B: 挂载通过检查的只读工具和公开名
+        B->>G: initialize
+        G-->>B: 协议和工具能力
+        B->>G: notifications/initialized
+        G-->>B: HTTP 202
+        B->>G: tools/list · X-MCP-Tool-Names
+        G->>D: 只复查清单中的名称
+        D-->>G: 当前有效工具定义
+        G-->>B: 返回所选有效项
+        B-->>A: 生成工具代理
+        A->>A: 核对实际挂载的必选项
+    end
+    opt 初始化成功且任务需要计算
+        A->>B: 调用 calculator
+        B->>G: tools/call · calculator 和业务参数
+        G->>D: 按公开名查询并核对只读属性和路由
+        D-->>G: 可用路由或无匹配
+        G-->>B: 允许时返回计算结果，否则拒绝
+        B-->>A: 文本结果或错误
+    end

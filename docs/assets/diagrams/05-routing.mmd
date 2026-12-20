@@ -1,0 +1,32 @@
+sequenceDiagram
+    autonumber
+    participant C as MCP 客户端
+    participant G as MCP 网关
+    participant D as PostgreSQL
+    participant U as 远程物流 MCP
+    C->>G: tools/call · shipping_lookup 和业务参数
+    G->>G: 入口、请求外层及四期身份检查
+    G->>D: 按公开名查工具、组、来源及有效权限
+    alt 不可见
+        D-->>G: 无可用记录
+        G-->>C: -32602 · 不请求上游
+    else 允许
+        D-->>G: shipping_mcp · 原名 lookup
+        G->>G: 释放数据库连接，解析上游凭据
+        opt 尚无可复用会话
+            G->>U: 初始化 MCP 会话
+            U-->>G: 上游就绪
+        end
+        G->>U: tools/call · lookup 和业务参数
+        U->>U: 校验订单号
+        alt 参数无效
+            U-->>G: 工具错误 · 未查询物流
+            G-->>C: isError=true
+        else 成功
+            U-->>G: 物流信息
+            G-->>C: 文本和结构化结果
+        else 超时
+            G->>U: 尝试取消本次调用
+            G-->>C: TIMEOUT · 忽略迟到结果
+        end
+    end

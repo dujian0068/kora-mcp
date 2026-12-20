@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    participant A as 管理员
+    participant M as 网关管理 API
+    participant D as PostgreSQL
+    participant G as MCP 请求处理
+    alt 列表启停
+        A->>M: GET /tools · 按页浏览
+        M->>D: 同时读取工具和来源条件
+        D-->>M: 摘要、工具及来源令牌
+        M-->>A: 展示工具列表，保留各行条件
+        A->>M: PATCH · 原行条件和 enabled
+    else 保存完整配置
+        A->>M: GET /tools/{id}
+        M->>D: 同时读取工具与来源
+        D-->>M: 配置、端点引用和两项条件
+        M-->>A: 当前配置、工具和来源 ETag
+        opt 移入另一分组
+            A->>M: POST …/move-preview · 两项条件
+            M->>D: 核对工具、两组和来源
+            D-->>M: 分组开关和写入条件
+            M-->>A: 恢复可见的工具和 move_token
+            Note over A,M: 取消即结束，确认后在 PUT 携带 X-Move-Token
+        end
+        A->>M: PUT · 工具与来源条件、完整配置
+    end
+    M->>D: 事务内锁定依赖和工具，复核条件
+    alt 写入条件已失效
+        D-->>M: 回滚，保留当前配置
+        M-->>A: HTTP 412 · 刷新核对，不自动重试
+    else 条件匹配
+        D->>D: 原位更新，更换写入令牌并提交
+        D-->>M: 当前记录与新令牌
+        M-->>A: HTTP 200 · 修改完成
+    end
+    G->>D: 后续调用按公开名查询
+    D-->>G: 当前有效的唯一工具定义

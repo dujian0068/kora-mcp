@@ -1,0 +1,296 @@
+openapi: 3.1.0
+info:
+  title: kora-mcp 工具管理接口
+  version: 1.4.3
+  description: |
+    完整管理使用 MCP_ADMIN_TOKEN。客户端工具目录与启停见 public.catalog.openapi.yaml。
+    已登记工具只按网关 UUID 读写，不接受名称路径，不按名称回退。
+    提供分页、详情、在线测试、启停、新增、删除、完整编辑和移组。发布后不能改变 side_effects 或本地处理器绑定。
+servers:
+  - url: /admin/v1
+security: [{adminToken: []}]
+paths:
+  /tool-failures:
+    get:
+      operationId: listToolFailures
+      summary: 管理员查看本实例最近的调用和测试失败记录
+      description: 按完成时间倒序，最多 200 条，重启后清空。仅管理令牌可读。
+      responses:
+        '200':
+          description: 失败记录。status 表示网关 HTTP 状态，upstream_http 表示上游 HTTP 状态。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, limit]
+                properties:
+                  limit: {type: integer, maximum: 200}
+                  items:
+                    type: array
+                    maxItems: 200
+                    items:
+                      allOf:
+                        - {$ref: '#/components/schemas/ToolDiagnostic'}
+                        - type: object
+                          required: [time, request_id, tool, method, failure, outcome, status, elapsed_ms]
+                          properties:
+                            time: {type: string, format: date-time}
+                            request_id: {type: string, format: uuid}
+                            tool: {type: string}
+                            method: {enum: [tools/call, tools/test]}
+                            failure: {type: string}
+                            outcome: {type: string}
+                            status: {type: integer}
+                            elapsed_ms: {type: integer, minimum: 0}
+        default: {$ref: './admin.openapi.yaml#/components/responses/Error'}
+  /tools:
+    get:
+      operationId: listTools
+      summary: 分页读取含固定 ID 的工具摘要
+      parameters:
+        - {in: query, name: enabled, description: 工具自身开关，省略时包含全部状态, schema: {type: boolean}}
+        - {$ref: './admin.openapi.yaml#/components/parameters/includeTotal'}
+        - {in: query, name: q, description: 搜索名称和说明, schema: {type: string, maxLength: 120}}
+        - {$ref: './admin.openapi.yaml#/components/parameters/groupName'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/sourceFilter'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/cursor'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 含停用项及写入工具。读写属性、开关和写入条件均可独立于完整配置读取。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: './admin.openapi.yaml#/components/schemas/ToolList'}
+                  - type: object
+                    properties:
+                      next_cursor: {type: [string, 'null'], minLength: 1, maxLength: 8192}
+                      items:
+                        type: array
+                        items:
+                          allOf:
+                            - {$ref: '#/components/schemas/Identity'}
+                            - type: object
+                              required: [side_effects]
+                              properties:
+                                side_effects:
+                                  type: boolean
+                                  readOnly: true
+                                  description: 发布时确定的读写属性。false 为只读，true 为写入。与启停状态无关。
+        default: {$ref: './admin.openapi.yaml#/components/responses/Error'}
+    post:
+      operationId: createTool
+      summary: 新建工具，由网关分配 UUID
+      parameters:
+        - {$ref: './admin.openapi.yaml#/components/parameters/toolSourceMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, config]
+              properties:
+                name: {$ref: './admin.openapi.yaml#/components/schemas/BusinessName'}
+                config: {$ref: './admin.openapi.yaml#/components/schemas/ToolConfig'}
+      responses:
+        '201': {$ref: '#/components/responses/Saved'}
+        '409': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        default: {$ref: './admin.openapi.yaml#/components/responses/Error'}
+  /tools/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ToolId'}
+    get:
+      operationId: getTool
+      summary: 按网关 ID 读取工具详情
+      responses:
+        '200':
+          description: 响应 id 必须与请求路径中的 UUID 一致。
+          headers:
+            ETag: {$ref: './admin.openapi.yaml#/components/headers/RowETag'}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Identity'}
+                  - {$ref: './admin.openapi.yaml#/components/schemas/ToolDetail'}
+        '400': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '404': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '422': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        default: {$ref: './admin.openapi.yaml#/components/responses/Error'}
+    patch:
+      operationId: setToolEnabled
+      summary: 按 ID 和原条件启停
+      parameters:
+        - {$ref: './admin.openapi.yaml#/components/parameters/currentToolMatch'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/toolSourceMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        '200': {$ref: '#/components/responses/Saved'}
+        '204':
+          description: 已停用，原配置无法完整读取。
+          headers:
+            ETag: {$ref: './admin.openapi.yaml#/components/headers/RowETag'}
+        '400': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '412': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '428': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        default: {$ref: './admin.openapi.yaml#/components/responses/Error'}
+    delete:
+      operationId: deleteTool
+      summary: 按 UUID 删除网关工具
+      description: 仅限网关管理员。不得携带正文。清除工具登记，保留来源与凭据。仍可发现的托管工具回到待发布状态。
+      parameters:
+        - {$ref: './admin.openapi.yaml#/components/parameters/currentToolMatch'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/toolSourceMatch'}
+      responses:
+        '204': {description: 工具已删除。原 UUID 失效。}
+        '400': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '412': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '428': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        default: {$ref: './admin.openapi.yaml#/components/responses/Error'}
+    put:
+      operationId: putTool
+      summary: 按 ID 完整更新已有工具，目标不存在时禁止创建
+      parameters:
+        - {$ref: './admin.openapi.yaml#/components/parameters/currentToolMatch'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/toolSourceMatch'}
+        - name: X-Move-Token
+          in: header
+          description: 移组必填。预览和提交必须是同一 UUID、原条件及目标配置。
+          schema: {$ref: './admin.openapi.yaml#/components/schemas/ConfirmationToken'}
+      requestBody: {$ref: '#/components/requestBodies/Config'}
+      responses:
+        '200': {$ref: '#/components/responses/Saved'}
+        '400': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '412': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '428': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        default: {$ref: './admin.openapi.yaml#/components/responses/Error'}
+  /tools/{id}/test:
+    post:
+      operationId: testPublishedTool
+      summary: 使用已保存的定义真实调用一次只读工具
+      description: 仅供网关管理员使用。只执行当前启用且可调用的只读工具。非本地工具必须带来源条件。
+      parameters:
+        - {$ref: '#/components/parameters/ToolId'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/currentToolMatch'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/toolSourceMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [arguments]
+              properties:
+                arguments: {type: object}
+      responses:
+        '200':
+          description: 调用结束。请根据 result.isError 判断执行结果。
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [request_id, elapsed_ms, result]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  elapsed_ms: {type: integer, minimum: 0}
+                  diagnostic: {$ref: '#/components/schemas/ToolDiagnostic'}
+                  result:
+                    type: object
+                    required: [isError, content]
+                    properties:
+                      isError: {type: boolean}
+                      content:
+                        type: array
+                        minItems: 1
+                        maxItems: 1
+                        items:
+                          type: object
+                          required: [type, text]
+                          properties:
+                            type: {const: text}
+                            text: {type: string, description: 保留原始数字精度的 JSON 字符串}
+        '409': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '412': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '428': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        default: {$ref: './admin.openapi.yaml#/components/responses/Error'}
+  /tools/{id}/move-preview:
+    post:
+      operationId: previewToolMove
+      summary: 按 ID 生成移组预览
+      parameters:
+        - {$ref: '#/components/parameters/ToolId'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/currentToolMatch'}
+        - {$ref: './admin.openapi.yaml#/components/parameters/toolSourceMatch'}
+      requestBody: {$ref: '#/components/requestBodies/Config'}
+      responses:
+        '200':
+          description: 移组确认条件绑定路径中的 UUID，名称只供核对。
+          content:
+            application/json:
+              schema: {$ref: './admin.openapi.yaml#/components/schemas/MovePreview'}
+        '400': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '412': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        '428': {$ref: './admin.openapi.yaml#/components/responses/Error'}
+        default: {$ref: './admin.openapi.yaml#/components/responses/Error'}
+components:
+  securitySchemes:
+    adminToken: {type: http, scheme: bearer}
+  parameters:
+    ToolId:
+      in: path
+      name: id
+      required: true
+      description: 网关列表返回的工具 UUID。
+      schema: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$'}
+  schemas:
+    ToolDiagnostic:
+      type: object
+      description: 仅管理接口返回。无法安全保留或未收到的字段为 null。dispatched 表示 MCP 调用已通过发送前检查，不能据此判断业务是否执行。
+      required: [stage, stage_label, cause, message, summary, upstream_http, rpc_code, upstream_code, timeout_ms, dispatched]
+      properties:
+        stage: {type: string}
+        stage_label: {type: string}
+        cause: {type: string}
+        message: {type: string}
+        summary: {type: [string, 'null'], maxLength: 160}
+        upstream_http: {type: [integer, 'null']}
+        rpc_code: {type: [integer, 'null']}
+        upstream_code: {type: [integer, 'null']}
+        timeout_ms: {type: [integer, 'null']}
+        dispatched: {type: boolean}
+    Identity:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string, format: uuid, readOnly: true}
+  requestBodies:
+    Config:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: './admin.openapi.yaml#/components/schemas/ToolConfig'}
+  responses:
+    Saved:
+      description: 返回本次保存的工具及固定 ID。
+      headers:
+        ETag: {$ref: './admin.openapi.yaml#/components/headers/RowETag'}
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Identity'}
+              - {$ref: './admin.openapi.yaml#/components/schemas/ToolRecord'}

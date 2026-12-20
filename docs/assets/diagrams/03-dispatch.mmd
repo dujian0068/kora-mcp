@@ -1,0 +1,21 @@
+flowchart TB
+    req["检查入口身份与请求外层"] --> who{"访问目的"}
+    who -->|管理页面| admin["检查管理权限<br/>按游标读取一页摘要"]
+    admin --> detail["需要时按 UUID 读取详情"]
+    who -->|Agent 初始化| check["resolve<br/>读取请求中的 UUID 数组"]
+    who -->|MCP 工具发现| list["tools/list<br/>按名称清单发现，缺省为空"]
+    check --> lookup["按清单批量查库<br/>检查分组、启停和权限"]
+    list --> lookup
+    lookup --> output{"响应类型"}
+    output -->|批量校验| status["保持输入顺序<br/>逐项报告有效性"]
+    output -->|MCP 发现| tools["只返回选中且可用的只读工具"]
+    who -->|MCP 调用| invokeNode["tools/call<br/>读取公开名和参数外层"]
+    invokeNode --> callQuery["按公开名查当前路由<br/>核对范围、开关及只读属性"]
+    callQuery --> allowed{"允许执行？"}
+    allowed -->|否| no["拒绝 · 不分派"]
+    allowed -->|是| target["进入工具层<br/>校验业务字段后执行"]
+    target --> result["返回结果或脱敏错误<br/>记录一次终态"]
+    classDef ok fill:#ddf5eb,stroke:#168472,color:#075346
+    classDef deny fill:#fff0eb,stroke:#c96438,color:#8b3614
+    class status,tools,result ok
+    class no deny

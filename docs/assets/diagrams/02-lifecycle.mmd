@@ -1,0 +1,24 @@
+flowchart TB
+    start{"发生什么事？"}
+    start -->|实例启动| init["读取部署参数<br/>检查网关数据库"]
+    init --> file{"配置了 YAML 文件？"}
+    file -->|是| seed["文件加载 · 跳过已有记录<br/>校验并补齐缺项"]
+    file -->|否| state{"注册库就绪？"}
+    seed -->|成功| state
+    seed -->|失败| failed["回滚并中止本次启动"]
+    state -->|是| ready["就绪 · 开始接收流量"]
+    state -->|否| waitNode["保持未就绪 · 检查依赖"]
+    start -->|托管发布| config["新增或修改工具<br/>也可预览 YAML 或远程声明"]
+    config --> preview["核对启用项与来源影响<br/>覆盖导入须确认预览"]
+    preview --> ok{"声明及写入条件仍有效？"}
+    ok -->|否| reject["显示问题 · 保留原记录"]
+    ok -->|是| persist["事务提交当前记录<br/>下次请求生效"]
+    start -->|客户端请求| req["检查入口和请求外层"]
+    req --> op{"请求类型"}
+    op -->|批量校验| check["只查已选名称<br/>逐项报告有效性"]
+    op -->|tools/list| list["按名称清单发现<br/>仅返回有效只读工具定义"]
+    op -->|tools/call| route["按公开名查路由并核对只读属性<br/>允许后执行本地或远程工具"]
+    classDef green fill:#dcf5ef,stroke:#168472,color:#075346
+    classDef orange fill:#fff0eb,stroke:#c96438,color:#8b3614
+    class ready,persist,check,list,route green
+    class waitNode,reject,failed orange

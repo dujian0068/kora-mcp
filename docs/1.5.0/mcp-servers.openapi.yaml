@@ -1,0 +1,962 @@
+openapi: 3.1.0
+info: {title: kora-mcp 上游服务器管理, version: 1.5.0, description: 两种模式均要求网关管理令牌，仅供网关管理员使用。上游凭据只出现在创建或替换连接的请求中。所有写入条件原样保留双引号。}
+servers:
+- {url: /admin/v1}
+security:
+- adminToken: []
+paths:
+  /mcp-profiles:
+    get:
+      operationId: listMcpConnectionProfiles
+      summary: 返回管理页可选的服务预设和同源 OAuth 回调地址
+      description: 需要网关管理令牌。预设不表示已有连接、有效凭据或已授予出站权限。回调地址不可用时返回 null。
+      responses:
+        '200':
+          description: 静态接入选项，不包含凭据或实际服务器记录
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [profiles, redirect_uri]
+                properties:
+                  redirect_uri: {type: [string, 'null'], format: uri}
+                  profiles:
+                    type: object
+                    required: [futu, tushare]
+                    additionalProperties: {$ref: '#/components/schemas/ConnectionProfile'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-oauth/start:
+    post:
+      operationId: startMcpOAuth
+      summary: 发现授权服务并动态注册公开客户端。返回一次性流程标识和浏览器授权链接
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [endpoint, redirect_uri, scopes]
+              properties:
+                endpoint: {type: string, format: uri}
+                redirect_uri: {type: string, format: uri, maxLength: 2048}
+                scopes:
+                  type: array
+                  minItems: 1
+                  maxItems: 16
+                  uniqueItems: true
+                  items: {type: string, pattern: '^[A-Za-z0-9._:/-]{1,128}$'}
+      responses:
+        '200':
+          description: 10 分钟内有效。授权回调后通过创建或替换连接接口提交授权码
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [flow_id, authorization_url, expires_at]
+                properties:
+                  flow_id: {$ref: '#/components/schemas/Id'}
+                  authorization_url: {type: string, format: uri}
+                  expires_at: {$ref: '#/components/schemas/Time'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-servers:
+    get:
+      operationId: listMcpServers
+      summary: 筛选并分页读取服务器
+      parameters:
+      - {$ref: '#/components/parameters/includeTotal'}
+      - {$ref: '#/components/parameters/enabled'}
+      - {$ref: '#/components/parameters/health'}
+      - {$ref: '#/components/parameters/q'}
+      - {$ref: '#/components/parameters/cursor'}
+      - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 筛选并分页读取服务器
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Servers'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createMcpServer
+      summary: 创建停用服务器。接管旧来源时才要求两个条件头
+      parameters:
+      - {$ref: '#/components/parameters/sourceIfNeeded'}
+      - {$ref: '#/components/parameters/impactIfNeeded'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Create'}
+      responses:
+        '201':
+          description: 创建停用服务器。接管旧来源时才要求两个条件头
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Server'}
+          headers:
+            ETag:
+              schema: {$ref: '#/components/schemas/Tag'}
+            Location:
+              schema: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-servers/{sid}:
+    get:
+      operationId: getMcpServer
+      summary: 读取服务器配置及状态
+      parameters:
+      - {$ref: '#/components/parameters/sid'}
+      responses:
+        '200':
+          description: 读取服务器配置及状态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Server'}
+          headers:
+            ETag:
+              schema: {$ref: '#/components/schemas/Tag'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: editMcpServer
+      summary: 只修改名称、前缀、超时或定时设置
+      description: 缩短超时会令 verified 失效，保留当前开关和清单，启用前需重新测试。仅当周期发现开关或间隔实际变化时重排定时发现。
+      parameters:
+      - {$ref: '#/components/parameters/sid'}
+      - {$ref: '#/components/parameters/match'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Settings'}
+      responses:
+        '200':
+          description: 只修改名称、前缀、超时或定时设置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Server'}
+          headers:
+            ETag:
+              schema: {$ref: '#/components/schemas/Tag'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-servers/{sid}/impact:
+    post:
+      operationId: previewMcpImpact
+      summary: 预览启用或更换连接所影响的全部工具
+      parameters:
+      - {$ref: '#/components/parameters/sid'}
+      - {$ref: '#/components/parameters/match'}
+      - {$ref: '#/components/parameters/limit'}
+      - {$ref: '#/components/parameters/cursor'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Preview'}
+      responses:
+        '200':
+          description: 预览启用或更换连接所影响的全部工具
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Impact'}
+        default: {$ref: '#/components/responses/Problem'}
+  /sources/{source_key}/adoption-impact:
+    post:
+      operationId: previewMcpAdoption
+      summary: 核对接管的工具及冲突
+      parameters:
+      - {$ref: '#/components/parameters/source_key'}
+      - {$ref: '#/components/parameters/source'}
+      - {$ref: '#/components/parameters/limit'}
+      - {$ref: '#/components/parameters/cursor'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Destination'}
+      responses:
+        '200':
+          description: 核对接管的工具及冲突
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Impact'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-servers/{sid}/connection:
+    put:
+      operationId: changeMcpConnection
+      summary: 停用后替换完整连接和凭据
+      parameters:
+      - {$ref: '#/components/parameters/sid'}
+      - {$ref: '#/components/parameters/match'}
+      - {$ref: '#/components/parameters/impact'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Connection'}
+      responses:
+        '200':
+          description: 停用后替换完整连接和凭据
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Server'}
+          headers:
+            ETag:
+              schema: {$ref: '#/components/schemas/Tag'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-servers/{sid}/enabled:
+    patch:
+      operationId: switchMcpServer
+      summary: 启用时要求影响令牌，停用时只传 If-Match
+      parameters:
+      - {$ref: '#/components/parameters/sid'}
+      - {$ref: '#/components/parameters/match'}
+      - {$ref: '#/components/parameters/impactIfNeeded'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Enabled'}
+      responses:
+        '200':
+          description: 启用时要求影响令牌，停用时只传 If-Match
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Switch'}
+          headers:
+            ETag:
+              schema: {$ref: '#/components/schemas/Tag'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-servers/{sid}/jobs:
+    post:
+      operationId: queueMcpJob
+      summary: 排队或复用检查或发现任务
+      parameters:
+      - {$ref: '#/components/parameters/sid'}
+      - {$ref: '#/components/parameters/match'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Job'}
+      responses:
+        '202':
+          description: 排队或复用检查或发现任务
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Ticket'}
+          headers:
+            Location:
+              schema: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-jobs:
+    get:
+      operationId: listMcpJobs
+      summary: 按时间倒序查询任务
+      parameters:
+      - {$ref: '#/components/parameters/includeTotal'}
+      - {$ref: '#/components/parameters/server_id'}
+      - {$ref: '#/components/parameters/kind'}
+      - {$ref: '#/components/parameters/jobStatus'}
+      - {$ref: '#/components/parameters/limit'}
+      - {$ref: '#/components/parameters/cursor'}
+      responses:
+        '200':
+          description: 按时间倒序查询任务
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Jobs'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-jobs/{jid}:
+    get:
+      operationId: getMcpJob
+      summary: 读取进度和终态
+      parameters:
+      - {$ref: '#/components/parameters/jid'}
+      responses:
+        '200':
+          description: 读取进度和终态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobRecord'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-items:
+    get:
+      operationId: listMcpItems
+      summary: 分页读取发现清单
+      parameters:
+      - name: category
+        in: query
+        description: futu_quotes 过滤富途官方端点中以 quote_ 开头且标记为只读的工具。futu_market 仅保留其中的报价、快照、当前与历史 K 线。
+        schema: {type: string, enum: [futu_quotes, futu_market]}
+      - {$ref: '#/components/parameters/includeTotal'}
+      - {$ref: '#/components/parameters/server_id'}
+      - {$ref: '#/components/parameters/itemStatus'}
+      - {$ref: '#/components/parameters/q'}
+      - {$ref: '#/components/parameters/cursor'}
+      - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 分页读取发现清单
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Items'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-items/{iid}:
+    get:
+      operationId: getMcpItem
+      summary: 读取候选和当前声明的差异
+      parameters:
+      - {$ref: '#/components/parameters/iid'}
+      responses:
+        '200':
+          description: 读取候选和当前声明的差异
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Item'}
+        default: {$ref: '#/components/responses/Problem'}
+  /mcp-servers/{sid}/publications:
+    post:
+      operationId: publishMcpTools
+      summary: 按提交顺序原子登记或确认更新
+      parameters:
+      - {$ref: '#/components/parameters/sid'}
+      - {$ref: '#/components/parameters/source'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Publication'}
+      responses:
+        '200':
+          description: 按提交顺序原子登记或确认更新
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Result'}
+        default: {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    adminToken: {type: http, scheme: bearer}
+  parameters:
+    includeTotal: {name: include_total, in: query, description: 统计符合筛选条件的全部记录, schema: {type: boolean, default: false}}
+    sid:
+      name: sid
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    jid:
+      name: jid
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    iid:
+      name: iid
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    source_key:
+      name: source_key
+      in: path
+      required: true
+      schema: {type: string}
+    limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    cursor:
+      name: cursor
+      in: query
+      schema: {type: string}
+    q:
+      name: q
+      in: query
+      schema: {type: string, maxLength: 120}
+    health:
+      name: health
+      in: query
+      schema:
+        type: string
+        enum: [unknown, healthy, auth_failed, forbidden, unreachable, protocol_error]
+    enabled:
+      name: enabled
+      in: query
+      schema: {type: boolean}
+    kind:
+      name: kind
+      in: query
+      schema:
+        type: string
+        enum: [probe, discover]
+    server_id:
+      name: server_id
+      in: query
+      schema: {$ref: '#/components/schemas/Id'}
+    jobStatus:
+      name: status
+      in: query
+      schema:
+        type: string
+        enum: [queued, running, succeeded, failed, cancelled]
+    itemStatus:
+      name: status
+      in: query
+      schema:
+        type: string
+        enum: [new, current, changed, missing, review]
+    match:
+      name: If-Match
+      in: header
+      required: true
+      schema: {$ref: '#/components/schemas/Tag'}
+    source:
+      name: If-Source-Match
+      in: header
+      required: true
+      schema: {$ref: '#/components/schemas/Tag'}
+    sourceIfNeeded:
+      name: If-Source-Match
+      in: header
+      required: false
+      schema: {$ref: '#/components/schemas/Tag'}
+    impact:
+      name: X-Impact-Token
+      in: header
+      required: true
+      schema: {type: string}
+    impactIfNeeded:
+      name: X-Impact-Token
+      in: header
+      required: false
+      schema: {type: string}
+  responses:
+    Problem:
+      description: 网关错误，单项错误用从零开始的 item_index 定位
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    ConnectionProfile:
+      type: object
+      additionalProperties: false
+      required: [name, endpoint, auth_type, scopes, oauth_origin]
+      properties:
+        name: {type: string, minLength: 1}
+        endpoint: {type: string, format: uri}
+        auth_type: {type: string, enum: [oauth2, query_token, bearer, api_key]}
+        scopes: {type: array, items: {type: string}}
+        oauth_origin: {type: string, format: uri}
+    Connection:
+      oneOf:
+      - {$ref: '#/components/schemas/StaticConnection'}
+      - {$ref: '#/components/schemas/OAuthConnection'}
+    OAuthConnection:
+      type: object
+      additionalProperties: false
+      required: [endpoint, auth_type, flow_id, code, state]
+      properties:
+        endpoint: {type: string, format: uri}
+        auth_type: {type: string, const: oauth2}
+        flow_id: {$ref: '#/components/schemas/Id'}
+        code: {type: string, minLength: 1, maxLength: 4096, pattern: '^[!-~]+$', writeOnly: true}
+        state: {type: string, pattern: '^[A-Za-z0-9_-]{43}$', writeOnly: true}
+        iss: {type: string, minLength: 1, maxLength: 2048}
+    StaticConnection:
+      additionalProperties: false
+      properties:
+        endpoint: {type: string}
+        auth_type:
+          enum: [bearer, api_key, query_token]
+          type: string
+        secret: {maxLength: 4096, minLength: 1, type: string, writeOnly: true}
+      required: [endpoint, auth_type, secret]
+      type: object
+    Create:
+      additionalProperties: false
+      properties:
+        name: {maxLength: 128, minLength: 1, type: string}
+        prefix: {default: '', pattern: '^[A-Za-z0-9_-]{0,63}$', type: string}
+        timeout_ms: {default: 30000, maximum: 300000, minimum: 1000, type: integer}
+        auto_discover: {default: false, type: boolean}
+        interval_seconds: {default: 600, maximum: 86400, minimum: 60, type: integer}
+        connection: {$ref: '#/components/schemas/Connection'}
+        adopt_source_key:
+          anyOf:
+          - {pattern: '^[A-Za-z0-9_-]{1,64}$', type: string}
+          - {type: 'null'}
+          default: null
+      required: [name, connection]
+      type: object
+    Settings:
+      additionalProperties: false
+      properties:
+        name: {maxLength: 128, minLength: 1, type: string}
+        prefix: {default: '', pattern: '^[A-Za-z0-9_-]{0,63}$', type: string}
+        timeout_ms: {default: 30000, maximum: 300000, minimum: 1000, type: integer}
+        auto_discover: {default: false, type: boolean}
+        interval_seconds: {default: 600, maximum: 86400, minimum: 60, type: integer}
+      type: object
+      minProperties: 1
+    Job:
+      additionalProperties: false
+      properties:
+        kind:
+          enum: [discover, probe]
+          type: string
+      required: [kind]
+      type: object
+    Enabled:
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean}
+      required: [enabled]
+      type: object
+    Destination:
+      additionalProperties: false
+      properties:
+        endpoint: {type: string}
+        auth_type:
+          enum: [bearer, api_key, query_token, oauth2]
+          type: string
+      required: [endpoint, auth_type]
+      type: object
+    EnablePreview:
+      additionalProperties: false
+      properties:
+        action: {const: enable, type: string}
+      required: [action]
+      type: object
+    ChangePreview:
+      additionalProperties: false
+      properties:
+        endpoint: {type: string}
+        auth_type:
+          enum: [bearer, api_key, query_token, oauth2]
+          type: string
+        action: {const: connection, type: string}
+      required: [endpoint, auth_type, action]
+      type: object
+    Confirm:
+      additionalProperties: false
+      properties:
+        public_description: {type: string, minLength: 1, maxLength: 8192}
+        item_id: {pattern: '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$', type: string}
+        item_etag: {pattern: '^"([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})"$', type: string}
+        action: {const: update, type: string}
+        tool_id: {pattern: '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$', type: string}
+        tool_etag: {pattern: '^"([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})"$', type: string}
+      required: [item_id, item_etag, action, tool_id, tool_etag]
+      type: object
+    Register:
+      additionalProperties: false
+      properties:
+        public_description: {type: string, minLength: 1, maxLength: 8192}
+        item_id: {pattern: '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$', type: string}
+        item_etag: {pattern: '^"([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})"$', type: string}
+        action: {const: create, type: string}
+        name: {pattern: '^[A-Za-z0-9_-]{1,64}$', type: string}
+        group_name: {pattern: '^[A-Za-z0-9_-]{1,64}$', type: string}
+        side_effects: {type: boolean}
+      required: [item_id, item_etag, action, name, group_name, side_effects]
+      type: object
+    Publication:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            oneOf:
+            - {$ref: '#/components/schemas/Register'}
+            - {$ref: '#/components/schemas/Confirm'}
+          maxItems: 50
+          minItems: 1
+          type: array
+      required: [items]
+      type: object
+    Preview:
+      oneOf:
+      - {$ref: '#/components/schemas/EnablePreview'}
+      - {$ref: '#/components/schemas/ChangePreview'}
+    Id: {type: string, format: uuid}
+    Tag: {type: string, pattern: '^"([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})"$'}
+    Time: {type: string, format: date-time}
+    ServerSummary:
+      type: object
+      additionalProperties: false
+      required: [id, name, auth_type, enabled, health, etag, last_checked_at, last_discovered_at, discovered_count, registered_count]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+        auth_type:
+          type: string
+          enum: [bearer, api_key, query_token, oauth2]
+        enabled: {type: boolean}
+        health:
+          type: string
+          enum: [unknown, healthy, auth_failed, forbidden, unreachable, protocol_error]
+        etag: {$ref: '#/components/schemas/Tag'}
+        last_checked_at:
+          anyOf:
+          - {$ref: '#/components/schemas/Time'}
+          - {type: 'null'}
+        last_discovered_at:
+          anyOf:
+          - {$ref: '#/components/schemas/Time'}
+          - {type: 'null'}
+        discovered_count: {type: integer, minimum: 0}
+        registered_count: {type: integer, minimum: 0}
+    Server:
+      type: object
+      additionalProperties: false
+      required: [id, name, auth_type, enabled, health, etag, last_checked_at, last_discovered_at, discovered_count, registered_count,
+        endpoint, prefix, timeout_ms, interval_seconds, auto_discover, transport, source_key, credential_configured,
+        verified, auth_blocked, catalog_ready, last_error_code, active_job_id, private_key_pattern]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+        auth_type:
+          type: string
+          enum: [bearer, api_key, query_token, oauth2]
+        enabled: {type: boolean}
+        health:
+          type: string
+          enum: [unknown, healthy, auth_failed, forbidden, unreachable, protocol_error]
+        etag: {$ref: '#/components/schemas/Tag'}
+        last_checked_at:
+          anyOf:
+          - {$ref: '#/components/schemas/Time'}
+          - {type: 'null'}
+        last_discovered_at:
+          anyOf:
+          - {$ref: '#/components/schemas/Time'}
+          - {type: 'null'}
+        discovered_count: {type: integer, minimum: 0}
+        registered_count: {type: integer, minimum: 0}
+        endpoint: {type: string}
+        prefix: {type: string}
+        private_key_pattern:
+          type: [string, 'null']
+          deprecated: true
+          description: 始终返回 null。公开工具名和分组名允许包含上游标识。
+        timeout_ms: {type: integer, minimum: 0}
+        interval_seconds: {type: integer, minimum: 0}
+        auto_discover: {type: boolean}
+        transport: {const: streamable_http}
+        source_key: {type: string}
+        credential_configured: {type: boolean}
+        verified: {type: boolean}
+        auth_blocked: {type: boolean}
+        catalog_ready: {type: boolean}
+        last_error_code:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        active_job_id:
+          anyOf:
+          - {$ref: '#/components/schemas/Id'}
+          - {type: 'null'}
+    Switch:
+      type: object
+      additionalProperties: false
+      required: [id, enabled, etag, job_id]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        enabled: {type: boolean}
+        etag: {$ref: '#/components/schemas/Tag'}
+        job_id:
+          anyOf:
+          - {$ref: '#/components/schemas/Id'}
+          - {type: 'null'}
+    Ticket:
+      type: object
+      additionalProperties: false
+      required: [id, server_id, kind, status, reused]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        server_id: {$ref: '#/components/schemas/Id'}
+        kind:
+          type: string
+          enum: [probe, discover]
+        status:
+          type: string
+          enum: [queued, running]
+        reused: {type: boolean}
+    JobRecord:
+      type: object
+      additionalProperties: false
+      required: [id, server_id, kind, status, trigger_kind, created_at, started_at, finished_at, duration_ms, page_count,
+        tool_count, changes, error_code]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        server_id: {$ref: '#/components/schemas/Id'}
+        kind:
+          type: string
+          enum: [probe, discover]
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, cancelled]
+        trigger_kind:
+          type: string
+          enum: [manual, timer, enable, recovery]
+        created_at: {$ref: '#/components/schemas/Time'}
+        started_at:
+          anyOf:
+          - {$ref: '#/components/schemas/Time'}
+          - {type: 'null'}
+        finished_at:
+          anyOf:
+          - {$ref: '#/components/schemas/Time'}
+          - {type: 'null'}
+        duration_ms:
+          anyOf:
+          - {type: integer, minimum: 0}
+          - {type: 'null'}
+        page_count: {type: integer, minimum: 0}
+        tool_count: {type: integer, minimum: 0}
+        changes:
+          anyOf:
+          - type: object
+            additionalProperties: false
+            required: [new, changed, missing, review]
+            properties:
+              new: {type: integer, minimum: 0}
+              changed: {type: integer, minimum: 0}
+              missing: {type: integer, minimum: 0}
+              review: {type: integer, minimum: 0}
+          - {type: 'null'}
+        error_code:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+    Impact:
+      type: object
+      additionalProperties: false
+      required: [action, affected_count, items, next_cursor, impact_token, expires_at]
+      properties:
+        action:
+          type: string
+          enum: [enable, connection, adopt]
+        affected_count: {type: integer, minimum: 0}
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [tool_id, name, enabled, group_name, remote_name]
+            properties:
+              tool_id: {$ref: '#/components/schemas/Id'}
+              name: {type: string}
+              enabled: {type: boolean}
+              group_name: {type: string}
+              remote_name:
+                anyOf:
+                - {type: string}
+                - {type: 'null'}
+        next_cursor:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        impact_token:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        expires_at: {$ref: '#/components/schemas/Time'}
+        conflicts:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [code, remote_name, tool_ids]
+            properties:
+              code: {type: string}
+              remote_name:
+                anyOf:
+                - {type: string}
+                - {type: 'null'}
+              tool_ids:
+                type: array
+                items: {$ref: '#/components/schemas/Id'}
+      if:
+        properties:
+          action: {const: adopt}
+      then:
+        required: [conflicts]
+    PublishedSummary:
+      type: object
+      additionalProperties: false
+      required: [tool_id, tool_etag, name, group_name, enabled, timeout_ms, side_effects]
+      properties:
+        tool_id: {$ref: '#/components/schemas/Id'}
+        tool_etag: {$ref: '#/components/schemas/Tag'}
+        name: {type: string}
+        group_name: {type: string}
+        enabled: {type: boolean}
+        timeout_ms: {type: integer, minimum: 0}
+        side_effects: {type: boolean}
+    Published:
+      type: object
+      additionalProperties: false
+      required: [tool_id, tool_etag, name, group_name, enabled, timeout_ms, side_effects, description, input_schema,
+        output_schema]
+      properties:
+        tool_id: {$ref: '#/components/schemas/Id'}
+        tool_etag: {$ref: '#/components/schemas/Tag'}
+        name: {type: string}
+        group_name: {type: string}
+        enabled: {type: boolean}
+        timeout_ms: {type: integer, minimum: 0}
+        side_effects: {type: boolean}
+        description: {type: string}
+        input_schema: {type: object}
+        output_schema:
+          anyOf:
+          - {type: object}
+          - {type: 'null'}
+    Candidate:
+      type: object
+      additionalProperties: false
+      required: [description, input_schema, output_schema, read_only_hint]
+      properties:
+        description: {type: string}
+        input_schema: {type: object}
+        output_schema:
+          anyOf:
+          - {type: object}
+          - {type: 'null'}
+        read_only_hint:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+    ItemSummary:
+      type: object
+      additionalProperties: false
+      required: [id, server_id, remote_name, suggested_name, status, blocked_reason, item_etag, source_etag, published, read_only_hint]
+      properties:
+        read_only_hint:
+          type: [boolean, 'null']
+          description: 上游读写声明。false 表示写入，管理页只允许查看。null 表示未声明，发布前需人工核实。
+        id: {$ref: '#/components/schemas/Id'}
+        server_id: {$ref: '#/components/schemas/Id'}
+        remote_name: {type: string}
+        suggested_name:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        status:
+          type: string
+          enum: [new, current, changed, missing, review]
+        blocked_reason:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        item_etag: {$ref: '#/components/schemas/Tag'}
+        source_etag: {$ref: '#/components/schemas/Tag'}
+        published:
+          anyOf:
+          - {$ref: '#/components/schemas/PublishedSummary'}
+          - {type: 'null'}
+    Item:
+      type: object
+      additionalProperties: false
+      required: [id, server_id, remote_name, suggested_name, status, blocked_reason, item_etag, source_etag, published,
+        candidate, changed_paths, suggested_description]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        server_id: {$ref: '#/components/schemas/Id'}
+        remote_name: {type: string}
+        suggested_name:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        status:
+          type: string
+          enum: [new, current, changed, missing, review]
+        blocked_reason:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+        item_etag: {$ref: '#/components/schemas/Tag'}
+        source_etag: {$ref: '#/components/schemas/Tag'}
+        published:
+          anyOf:
+          - {$ref: '#/components/schemas/Published'}
+          - {type: 'null'}
+        candidate:
+          anyOf:
+          - {$ref: '#/components/schemas/Candidate'}
+          - {type: 'null'}
+        suggested_description:
+          description: 根据当前发现的说明生成的可编辑公开草稿，无法安全生成时为 null。原始说明见 candidate.description。
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 8192
+        changed_paths:
+          type: array
+          items: {type: string}
+    Result:
+      type: object
+      additionalProperties: false
+      required: [source_etag, items]
+      properties:
+        source_etag: {$ref: '#/components/schemas/Tag'}
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [item_id, item_etag, tool_id, tool_etag, name, enabled, status]
+            properties:
+              item_id: {$ref: '#/components/schemas/Id'}
+              item_etag: {$ref: '#/components/schemas/Tag'}
+              tool_id: {$ref: '#/components/schemas/Id'}
+              tool_etag: {$ref: '#/components/schemas/Tag'}
+              name: {type: string}
+              enabled: {type: boolean}
+              status: {const: current}
+    Servers:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        total: {type: integer, minimum: 0, description: 仅 include_total=true 时返回当前筛选条件下的全部记录数}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ServerSummary'}
+        next_cursor:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+    Jobs:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        total: {type: integer, minimum: 0, description: 仅 include_total=true 时返回当前筛选条件下的全部记录数}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/JobRecord'}
+        next_cursor:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+    Items:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        total: {type: integer, minimum: 0, description: 仅 include_total=true 时返回当前筛选条件下的全部记录数}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ItemSummary'}
+        next_cursor:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        request_id: {type: string}
+        item_index: {type: integer, minimum: 0}

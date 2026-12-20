@@ -1,0 +1,25 @@
+sequenceDiagram
+    autonumber
+    participant A as Agent
+    participant G as 网关
+    participant R as 注册库
+    participant B as 只读业务库
+    A->>G: 提交 inventory_by_sku 的 UUID 进行批查
+    G->>R: 按 UUID 查当前工具、分组与来源
+    R-->>G: 工具与来源引用
+    G->>G: 核对查询摘要、参数映射和限制
+    G-->>A: 有效性与公开定义
+    Note over G,B: 预检不连接业务库
+    A->>G: tools/call · inventory_by_sku 和 sku=A
+    G->>R: 按公开名重查当前启停、查询摘要和路由
+    R-->>G: 返回后立即释放注册库连接
+    alt 路由有效，查询摘要和参数均匹配
+        G->>B: 独立连接 · 只读事务 · 设置超时
+        G->>B: 锁定表结构并核对获准列及类型
+        G->>B: 参数化 SELECT · 精确小数绑定原文
+        B-->>G: 返回上限加一行 · 精确小数转文本
+        G->>G: 关闭连接，检查字节上限及输出声明
+        G-->>A: columns · rows · row_count · truncated
+    else 已停用、绑定失效或缺少筛选参数
+        G-->>A: 返回不可用或参数错误
+    end

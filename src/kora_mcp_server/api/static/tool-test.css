@@ -1,0 +1,88 @@
+/* Testing has its own inputs and actions outside the configuration form. */
+table[data-resource="tools"] th:last-child { width: 236px }
+.review-item .test-action { margin-left: 12px }
+#test-toggle { margin-left: auto; color: var(--accent); border-color: #b6d9cf; font-size: 13px; padding: 6px 11px }
+#test-toggle[aria-expanded=true], #test-toggle:hover { background: var(--tint) }
+#test-toggle .icon { height: 15px; width: 15px }
+#editor.testing[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: min(1450px, 96vw);
+  height: min(960px, 92dvh);
+}
+#editor.testing #edit-form { min-width: 0; max-height: 100% }
+.testing #edit-body { flex: 1 }
+#tool-test {
+  display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--line);
+  background: #f8fafb;
+}
+.test-heading, .test-bar, .test-controls, .test-modes { display: flex; align-items: center; gap: 10px }
+.test-heading, .testing .edit-heading { min-height: 72px; padding: 14px 22px; border-bottom: 1px solid var(--line) }
+.test-heading { background: white }
+.test-heading h2 { flex-shrink: 0 }
+#test-name { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#test-hide { font-size: 13px; margin-left: auto; padding-inline: 6px }
+.test-scroll { padding: 18px 22px 24px; overflow-y: auto; overscroll-behavior: contain; flex: 1 }
+#test-note, #test-error, #test-request { font-size: 13px }
+.test-bar { justify-content: space-between; margin: 17px 0 10px; flex-wrap: wrap }
+.test-bar h3 { margin: 0; font-size: 16px; font-weight: 650 }
+#test-count { font-size: 13px; color: var(--muted); font-weight: 500; margin-left: 3px }
+.test-modes { background: #e9eff2; border-radius: 8px; padding: 3px; gap: 0 }
+.test-modes button { border: 0; background: none; padding: 4px 12px; font-size: 13px; color: var(--muted); border-radius: 6px }
+.test-modes [aria-pressed=true] { background: white; color: var(--accent); box-shadow: 0 1px 3px #1527381a }
+#test-fields, #test-results { background: white; border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
+#test-fields :is(th, td) { border-top: 0; padding: 11px 12px; text-align: left; vertical-align: top }
+#test-fields th { width: auto; background: #f1f5f7; padding-block: 8px }
+#test-fields th:first-child { width: 37% }
+#test-fields th:nth-child(2) { width: 84px }
+#test-fields tr:last-child td { border-bottom: 0 }
+#test-fields label { display: inline; margin: 0; cursor: pointer; font-family: var(--mono); font-weight: 600 }
+.arg-required { font-size: 11px; font-weight: 550; display: inline-block; margin-left: 6px; color: #af3929 }
+#test-fields small { display: block; margin-top: 3px; font-size: 12px; white-space: pre-wrap; line-height: 1.45 }
+#test-fields summary { color: var(--accent); font-size: 12px; cursor: pointer }
+#test-fields :is(textarea,input,select), #test-json { width: 100%; display: block; padding: 7px 9px; line-height: 1.5 }
+#test-fields textarea, #test-json { resize: vertical; min-height: 42px }
+#test-fields [aria-invalid=true] { border-color: #bc4234 }
+.arg-json, #test-json, #test-output { font: 13px/1.6 var(--mono) }
+#test-json { min-height: 175px }
+.test-no-args, #test-empty { text-align: center; padding: 21px 12px; font-size: 13px }
+#test-error:not(:empty) { margin-top: 10px; color: #ac3220 }
+.test-controls { justify-content: end; margin: 14px 0 22px }
+#test-run { padding-inline: 20px }
+#test-results .test-bar { padding: 12px 14px; margin: 0; justify-content: flex-start; gap: 8px }
+#test-raw { margin-left: auto }
+#test-state { border-radius: 5px; color: var(--muted); font-weight: 550; font-size: 12px; padding: 3px 7px }
+#test-state.test-ok { color: var(--accent); background: var(--tint) }
+#test-state.test-failed { color: #b33123; background: #fff0ec }
+#test-elapsed, #test-request { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px }
+#test-request:not(:empty) { padding: 0 14px 10px }
+#test-output { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; border-top: 1px solid var(--line); max-height: 48dvh; overflow: auto }
+#test-empty { border-top: 1px solid var(--line); padding-block: 32px }
+@media (min-width: 961px) and (max-width: 1280px) {
+  .testing .schema-rows { --columns: minmax(0,1fr) 90px minmax(0,1.1fr) 34px 27px }
+  .testing .edit-row :is(input:not([type=checkbox]),select) { padding-inline: 5px }
+  #test-fields :is(th, td) { padding-inline: 8px }
+  #test-fields th:nth-child(2) { width: 72px }
+}
+@media (max-width: 960px) {
+  #editor.testing[open] { grid-template-columns: 100%; width: min(760px, 96vw) }
+  #editor.testing #edit-form { display: none }
+  #tool-test { border: 0 }
+}
+@media (max-width: 800px) {
+  #test-fields tr { padding: 12px; display: grid; grid-template-columns: minmax(0,1fr) auto }
+  #test-fields tr + tr { border-top: 1px solid var(--line) }
+  #test-fields td { padding: 0; margin: 0; border: 0; width: auto; text-align: left }
+  #test-fields td::before { display: none }
+  #test-fields td:last-child { grid-column: 1/-1; margin-top: 8px }
+}
+@media (max-width: 620px) {
+  .test-heading, .test-scroll { padding: 13px 15px }
+  .test-heading { min-height: 58px }
+  #test-title { font-size: 17px }
+  .edit-heading { flex-wrap: wrap; gap: 6px }
+  #test-toggle { padding-inline: 6px; gap: 3px }
+  #test-results .test-bar { gap: 5px }
+  #test-fields :is(textarea,input,select), #test-json { font-size: 16px }
+}

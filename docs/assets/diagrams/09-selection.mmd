@@ -1,0 +1,22 @@
+flowchart TB
+    start["管理页 · 选定已登记来源和分组"] --> http["HTTP 来源<br/>内联 OpenAPI 3.0 / 3.1"]
+    start --> pg["PostgreSQL 来源<br/>只读查询目录"]
+    start --> mcp["远程 MCP 来源<br/>分页 tools/list"]
+    http --> ops["本地解析引用和字段映射<br/>不访问文档中的服务器"]
+    ops --> preview["逐项核对候选<br/>名称 · 分组 · 输入输出 · 副作用"]
+    pg --> cols["读取获批列的类型与可用性<br/>按查询标识生成草稿"]
+    cols --> preview
+    mcp --> names["保留上游原名<br/>指定网关公开名"]
+    names --> preview
+    preview --> check{"管理员确认当前项？"}
+    check -->|否| stop["取消或调整草稿<br/>注册库保持不变"]
+    check -->|是| lock["带工具与来源条件提交 PUT<br/>跨组更新另附移动确认"]
+    lock --> ok{"条件仍成立？"}
+    ok -->|否| retry["拒绝覆盖<br/>刷新后重新核对"]
+    ok -->|是| saved["写入单条当前定义<br/>核对后单独启用"]
+    classDef view fill:#e2f1ff,stroke:#2670b6,color:#103d61
+    classDef savedState fill:#dcf5ef,stroke:#168472,color:#075346
+    classDef hold fill:#fff4df,stroke:#b07723,color:#774910
+    class http,pg,mcp,preview,lock view
+    class saved savedState
+    class stop,retry hold

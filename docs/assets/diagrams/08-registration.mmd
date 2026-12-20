@@ -1,0 +1,26 @@
+sequenceDiagram
+    autonumber
+    participant A as 管理员或流水线
+    participant M as 网关管理 API
+    participant D as PostgreSQL
+    participant R as 远程 MCP 服务
+    A->>M: PUT /sources/shipping_mcp
+    M->>D: 核对部署绑定，登记来源引用
+    D-->>M: 已保存
+    M-->>A: 来源已登记
+    A->>M: POST /sources/shipping_mcp/discover
+    M->>D: 查询当前来源
+    D-->>M: 连接引用与来源 ETag
+    M->>R: 初始化并分页读取 tools/list
+    R-->>M: lookup 的说明和参数 Schema
+    M-->>A: 停用候选与来源 ETag
+    Note over A,D: 预览结束时，工具表仍未变更
+    A->>M: POST /tools · name、config 和 If-Source-Match
+    M->>D: 锁定来源并核对令牌，按名称新增
+    alt 来源已变更或工具同名
+        D-->>M: 拒绝覆盖
+        M-->>A: HTTP 412 · 重新预览并核对
+    else 新增成功
+        D-->>M: 写入单条当前定义
+        M-->>A: HTTP 201 · 按组和工具开关生效
+    end

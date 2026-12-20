@@ -1,0 +1,12 @@
+# Optional overlay. Mount only documents intended for every authorized gateway caller.
+services:
+  gateway:
+    environment:
+      MCP_DOCUMENT_ROOT: /data/documents
+    volumes:
+      - type: bind
+        source: ${MCP_DOCUMENT_DIR:?Set MCP_DOCUMENT_DIR to a dedicated document directory}
+        target: /data/documents
+        read_only: true
+        bind:
+          create_host_path: false

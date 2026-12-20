@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Kora MCP · 网关管理</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./admin.css">
+  <link rel="stylesheet" href="./editor.css">
+  <link rel="stylesheet" href="./tool-test.css">
+  <link rel="stylesheet" href="./servers.css">
+  <script type="module" src="./admin.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mark" viewBox="0 0 40 40">
+      <rect width="40" height="40" rx="12" fill="currentColor"/>
+      <path d="M11 10v20m1-10h6c6 0 4-9 10-9h1m-17 9h6c6 0 4 9 10 9h1"
+            fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="29" cy="11" r="3.4" fill="#9eead2"/><circle cx="29" cy="29" r="3.4" fill="#9eead2"/>
+    </symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="upload-icon" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 14v6h16v-6"/></symbol>
+    <symbol id="reload" viewBox="0 0 24 24"><path d="M20 4v6h-6M20 10a8 8 0 1 0-1.5 7"/></symbol>
+    <symbol id="exit" viewBox="0 0 24 24"><path d="M11 4H4v16h7m-1-8h11m-5-5 5 5-5 5"/></symbol>
+    <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10"/></symbol>
+  </svg>
+  <main id="login">
+    <form id="signin" class="card">
+      <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg>Kora MCP</div>
+      <h1>网关管理</h1>
+      <p>接入 MCP 服务器，管理工具、分组和来源。</p>
+      <label for="token">管理令牌</label>
+      <input id="token" type="password" required autocomplete="off" placeholder="输入 MCP_ADMIN_TOKEN" autofocus>
+      <p class="error" role="alert"></p>
+      <button class="primary" type="submit">进入控制台 <span aria-hidden="true">→</span></button>
+      <small>令牌仅保留在当前页面，刷新或退出后清除。</small>
+      <noscript>此控制台需要启用 JavaScript。</noscript>
+    </form>
+  </main>
+  <div id="console" hidden>
+    <header>
+      <div class="wrap">
+        <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg>Kora MCP</div>
+        <nav aria-label="管理资源">
+          <button data-resource="tools">工具</button>
+          <button data-resource="servers">MCP 服务器</button>
+          <button data-resource="groups">分组</button>
+          <button data-resource="sources">来源</button>
+        </nav>
+        <button id="logout" class="plain"><svg class="icon" aria-hidden="true"><use href="#exit"/></svg>退出</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="heading">
+        <div><h1 id="title"></h1><p id="intro"></p></div>
+        <div class="actions">
+          <button id="show-failures" type="button">失败记录</button>
+          <button id="upload"><svg class="icon" aria-hidden="true"><use href="#upload-icon"/></svg>导入 YAML</button>
+          <button id="add" class="primary"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg><span></span></button>
+        </div>
+      </section>
+      <p class="error" role="alert"></p>
+      <p id="notice" role="status"></p>
+      <section class="card" id="resource-list" aria-labelledby="title">
+        <div class="toolbar">
+          <form id="filters" hidden>
+            <input id="search" type="search" placeholder="工具名或说明" aria-label="工具名或说明" maxlength="120">
+            <select id="group" aria-label="分组名"><option value="">全部分组</option></select>
+            <select id="source" aria-label="来源名"><option value="">全部来源</option></select>
+            <select id="tool-status" aria-label="工具状态">
+              <option value="">全部状态</option><option value="true">已启用</option><option value="false">已停用</option>
+            </select>
+            <button type="submit">筛选</button>
+            <button type="button" class="plain" id="clear">清空</button>
+          </form>
+          <span id="count"></span>
+          <button id="refresh" aria-label="刷新列表" title="刷新列表"><svg class="icon" aria-hidden="true"><use href="#reload"/></svg></button>
+        </div>
+        <p id="filter-error" class="warning" role="alert"></p>
+        <table><thead><tr></tr></thead><tbody></tbody></table>
+        <div id="empty" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#box"/></svg>
+          <strong></strong><p></p>
+        </div>
+        <footer>
+          <label>每页 <select id="limit"><option>1</option><option>5</option><option>10</option><option selected>20</option><option>50</option><option>100</option></select> 条</label>
+          <div class="actions">
+            <button id="prev">上一页</button><span id="page" aria-live="polite"></span><button id="next">下一页</button>
+          </div>
+        </footer>
+      </section>
+      <section id="server-page" aria-labelledby="title" hidden>
+        <div class="provider-grid">
+          <button class="provider" data-provider="futu">
+            <span class="provider-icon futu" aria-hidden="true">
+              <svg viewBox="0 0 28 28"><path d="M4 21V6m0 15h20M8 15l5-5 4 4 7-8m-6 0h6v6"/></svg>
+            </span>
+            <span><strong>富途</strong><small>浏览器授权 · 只读行情</small></span><span aria-hidden="true">→</span>
+          </button>
+          <button class="provider" data-provider="tushare">
+            <span class="provider-icon tushare" aria-hidden="true">
+              <svg viewBox="0 0 28 28"><ellipse cx="14" cy="7" rx="9" ry="4"/><path d="M5 7v14a9 4 0 0 0 18 0V7M5 14a9 4 0 0 0 18 0"/></svg>
+            </span>
+            <span><strong>Tushare</strong><small>粘贴 Token 或官方配置</small></span><span aria-hidden="true">→</span>
+          </button>
+          <button class="provider" data-provider="custom">
+            <span class="provider-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28"><rect x="4" y="4" width="20" height="8" rx="2"/><rect x="4" y="16" width="20" height="8" rx="2"/><path d="M8 8h2M8 20h2"/></svg>
+            </span>
+            <span><strong>自定义 MCP</strong><small>HTTPS · Streamable HTTP</small></span><span aria-hidden="true">→</span>
+          </button>
+        </div>
+        <div class="card">
+          <div class="toolbar">
+            <form id="server-filters">
+              <input type="search" id="server-search" maxlength="120" aria-label="搜索服务器" placeholder="搜索服务器名称">
+              <select id="server-filter" aria-label="服务器开关">
+                <option value="">全部状态</option><option value="true">已启用</option><option value="false">已停用</option>
+              </select>
+              <button type="submit">筛选</button>
+              <button type="button" class="plain" id="server-reset">清空</button>
+            </form>
+            <button id="server-reload" aria-label="刷新服务器列表"><svg class="icon" aria-hidden="true"><use href="#reload"/></svg></button>
+          </div>
+          <div id="server-rows"></div>
+          <footer id="server-pager"></footer>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog id="failure-history" aria-labelledby="failure-title">
+    <div class="actions">
+      <h2 id="failure-title">失败记录</h2>
+      <button type="button" id="failure-refresh">刷新</button>
+      <button type="button" id="failure-close">关闭</button>
+    </div>
+    <p>仅保留本次启动以来最近 200 条调用和测试失败记录。重启后可按请求 ID 查网关日志。</p>
+    <div class="actions">
+      <input type="search" id="failure-search" aria-label="搜索失败记录" placeholder="工具名、请求 ID 或错误码" autofocus>
+      <span id="failure-count" aria-live="polite"></span>
+    </div>
+    <p class="error" role="alert"></p>
+    <div id="failure-list"></div>
+  </dialog>
+  <dialog id="delete-tool" aria-labelledby="delete-title" aria-describedby="delete-note">
+    <form>
+      <h2 id="delete-title">删除工具</h2>
+      <p id="delete-note">删除后，引用此工具的 Agent 绑定将失效。重新发布同名工具会分配新 ID。</p>
+      <div class="delete-target"><strong id="delete-name" class="name"></strong><p id="delete-detail"></p></div>
+      <p id="delete-scope"></p>
+      <p class="error" role="alert"></p>
+      <footer>
+        <button type="button" data-close autofocus>取消</button>
+        <button type="submit" class="destructive">确认删除</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="editor" aria-labelledby="edit-title">
+    <form autocomplete="off" id="edit-form">
+      <div class="edit-heading">
+        <h2 id="edit-title"></h2>
+        <button type="button" id="test-toggle" hidden aria-controls="tool-test" aria-expanded="false">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></svg>测试
+        </button>
+        <div id="edit-modes" role="group" aria-label="编辑方式">
+          <button type="button" id="mode-form" aria-pressed="true">表单</button>
+          <button type="button" id="mode-json" aria-pressed="false">高级 JSON</button>
+        </div>
+      </div>
+      <div id="edit-body">
+        <p id="edit-help"></p>
+        <p id="impact" class="impact" hidden></p>
+        <div class="identity">
+          <label><span id="key-label"></span><input id="key" required maxlength="64" spellcheck="false"></label>
+          <label id="presets"><span id="preset-label"></span><select id="preset"></select></label>
+          <label id="current-kind">类型<input readonly id="kind"></label>
+        </div>
+        <label id="group-switch" class="check"><input type="checkbox" id="enabled">启用分组</label>
+        <div id="visual-fields"></div>
+        <label id="configuration" hidden><span id="config-label">完整配置 · JSON</span><textarea id="config" class="code" spellcheck="false" wrap="off"></textarea></label>
+      </div>
+      <p class="error" role="alert"></p>
+      <footer>
+        <button type="button" id="format" class="plain">格式化 JSON</button>
+        <button type="button" data-close>取消</button>
+        <button class="primary" type="submit">保存配置</button>
+      </footer>
+    </form>
+    <section id="tool-test" aria-labelledby="test-title" hidden>
+      <div class="test-heading">
+        <h2 id="test-title">工具测试</h2>
+        <code id="test-name"></code>
+        <button type="button" class="plain" id="test-hide">收起测试</button>
+      </div>
+      <div class="test-scroll">
+        <p id="test-note"></p>
+        <div class="test-bar">
+          <h3>输入参数 <span id="test-count"></span></h3>
+          <div class="test-modes" role="group" aria-label="测试参数格式">
+            <button type="button" id="test-table-mode" aria-pressed="true">参数表</button>
+            <button type="button" id="test-json-mode" aria-pressed="false">JSON</button>
+          </div>
+        </div>
+        <div id="test-fields"></div>
+        <textarea id="test-json" aria-label="测试参数 JSON" autocomplete="off" spellcheck="false" hidden></textarea>
+        <p id="test-error" role="alert"></p>
+        <div class="test-controls">
+          <button type="button" id="test-reset" class="plain">重置</button>
+          <button type="button" id="test-run" class="primary">运行测试</button>
+          <button type="button" id="test-stop" hidden>停止等待</button>
+        </div>
+        <section id="test-results" aria-labelledby="test-results-title">
+          <div class="test-bar">
+            <h3 id="test-results-title">执行结果</h3>
+            <span id="test-state" role="status"></span><span id="test-elapsed"></span>
+            <button type="button" id="test-raw" class="link" hidden>原始 JSON</button>
+            <button type="button" id="test-copy" class="link" hidden>复制结果</button>
+          </div>
+          <p id="test-request"></p>
+          <p id="test-diagnostic" hidden></p>
+          <pre id="test-output" tabindex="0" hidden></pre>
+          <p id="test-empty">运行后在这里查看结果和耗时。</p>
+        </section>
+      </div>
+    </section>
+  </dialog>
+  <dialog id="picker" aria-labelledby="picker-title">
+    <h2 id="picker-title"></h2>
+    <p class="error" role="alert"></p>
+    <div id="choices"></div>
+    <footer>
+      <button type="button" data-close>取消</button>
+      <button type="button" id="pick-prev">上一页</button>
+      <span id="pick-page"></span>
+      <button type="button" id="pick-next">下一页</button>
+    </footer>
+  </dialog>
+  <dialog id="importer" aria-labelledby="import-title">
+    <form>
+      <h2 id="import-title">导入 YAML</h2>
+      <p>上传文件或粘贴配置，最多 1 MiB。确认时会复核预览所涉及的记录。已变更时请重新预览，未列项保持原样。</p>
+      <input type="file" id="file" aria-label="选择 YAML 文件" accept=".yaml,.yml">
+      <label>配置内容<textarea class="code" id="yaml" required spellcheck="false" placeholder="groups:&#10;  orders:&#10;    enabled: true"></textarea></label>
+      <label class="check"><input id="update" type="checkbox">允许覆盖同名记录，包含启停状态</label>
+      <p id="preview" role="status"></p>
+      <p class="error" role="alert"></p>
+      <footer>
+        <button type="button" data-close>取消</button>
+        <button type="submit" class="primary" id="import">预览变更</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="discovery" aria-labelledby="discover-title">
+    <form>
+      <h2 id="discover-title">发现远程工具</h2>
+      <p>预览只读取上游清单。新工具需要指定已创建的目标分组。已登记工具可核对更新，并保留原分组及开关。</p>
+      <div class="pair">
+        <label>目标分组<input id="destination" required maxlength="64" placeholder="orders"></label>
+        <label>名称前缀（可选）<input id="prefix" maxlength="64" placeholder="shipping_"></label>
+      </div>
+      <label>指定上游工具（可选）<input id="names" placeholder="多个名称用英文逗号分隔，留空按页浏览"></label>
+      <label>上游名到公开名的映射（可选）<input id="aliases" spellcheck="false" placeholder='{"shipping.lookup":"shipping_lookup"}'></label>
+      <p class="error" role="alert"></p>
+      <p role="status"></p>
+      <div id="results"></div>
+      <footer>
+        <button type="button" data-close>关闭</button>
+        <button type="button" id="back" hidden>上一页</button>
+        <button type="submit" id="browse" class="primary">预览工具</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="mcp-refresh" class="integration" aria-labelledby="mcp-refresh-title">
+    <form>
+      <h2 id="mcp-refresh-title">核对远程工具更新</h2>
+      <p id="mcp-binding"></p>
+      <p id="mcp-settings"></p>
+      <p role="status"></p>
+      <div id="mcp-diff"></div>
+      <p class="error" role="alert"></p>
+      <footer>
+        <button type="button" data-close>关闭</button>
+        <button type="submit" class="primary" disabled>确认更新所选项</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="openapi" class="integration" aria-labelledby="openapi-title">
+    <form>
+      <h2 id="openapi-title">导入 OpenAPI</h2>
+      <p>请先登记目标分组。预览只读取文档，选中操作并确认后才会逐项登记。</p>
+      <details id="spec-input" open>
+        <summary>文档与默认分组</summary>
+        <div class="pair">
+          <label>目标分组<input id="spec-group" required maxlength="64" placeholder="orders"></label>
+          <label>选择 JSON 或 YAML 文件<input type="file" id="spec-file" accept=".json,.yaml,.yml"></label>
+        </div>
+        <label>OpenAPI 3.0 / 3.1 文档<textarea id="spec" class="code" required spellcheck="false" placeholder="选择文件、粘贴 JSON 或 YAML"></textarea></label>
+      </details>
+      <p class="error" role="alert"></p>
+      <p role="status"></p>
+      <div id="operations" class="results"></div>
+      <footer>
+        <button type="button" data-close>关闭</button>
+        <button type="button" id="spec-back" hidden>上一页</button>
+        <button type="submit" id="spec-browse" class="primary">预览操作</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="operation" class="integration" aria-labelledby="operation-title">
+    <form>
+      <h2 id="operation-title">登记 HTTP 工具</h2>
+      <p><code id="operation-path"></code></p>
+      <div class="pair">
+        <label>公开工具名<input id="operation-name" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+        <label>目标分组<input id="operation-group" required maxlength="64" autocomplete="off"></label>
+      </div>
+      <p class="error" role="alert"></p>
+      <p id="operation-note" role="status"></p>
+      <pre id="operation-config" class="code" tabindex="0" aria-label="工具配置预览"></pre>
+      <footer>
+        <button type="button" data-close>取消</button>
+        <button type="submit" id="operation-confirm" class="primary">重新预览</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="catalog" class="integration" aria-labelledby="catalog-title">
+    <form>
+      <h2 id="catalog-title">只读查询</h2>
+      <p>仅显示部署者批准的查询和字段。numeric 列用十进制字符串传值。生成的工具默认停用，请核对目标分组与输入类型后保存。</p>
+      <label>目标分组<input id="catalog-group" maxlength="64" placeholder="inventory"></label>
+      <p class="error" role="alert"></p>
+      <p role="status"></p>
+      <div id="queries" class="results"></div>
+      <footer>
+        <button type="button" data-close>关闭</button>
+        <button type="submit" id="catalog-refresh">刷新目录</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="server-connect" class="server-dialog" aria-labelledby="connect-title">
+    <form id="connection-form" autocomplete="off">
+      <h2 id="connect-title">接入 MCP 服务器</h2>
+      <p id="connect-hint"></p>
+      <div class="pair">
+        <label>服务类型<select id="connect-provider">
+          <option value="futu">富途</option><option value="tushare">Tushare</option><option value="custom">自定义 MCP</option>
+        </select></label>
+        <label>服务器名称<input id="connect-name" maxlength="128" placeholder="仅网关可见" required></label>
+      </div>
+      <label>服务地址<input id="connect-endpoint" required type="url" maxlength="2048" spellcheck="false" placeholder="https://example.com/mcp"></label>
+      <label id="connect-method">认证方式<select id="connect-auth"></select></label>
+      <label id="connect-scopes">申请权限<input id="connect-scope" placeholder="例如 documents:read，多个权限用空格分隔"></label>
+      <label id="credential-field"><span></span><input type="password" id="connect-secret" autocomplete="off" spellcheck="false"></label>
+      <p id="connect-note" class="server-note"></p>
+      <details id="connect-options">
+        <summary>高级设置</summary>
+        <div class="pair">
+          <label>工具建议名前缀<input id="connect-prefix" maxlength="63" pattern="[A-Za-z0-9_\-]*" placeholder="例如 market_"></label>
+          <label>超时（秒）<input type="number" id="connect-timeout" min="1" max="300" step="0.001" value="30" required></label>
+        </div>
+        <label class="check"><input id="connect-auto" type="checkbox">定时重新发现工具</label>
+        <label id="interval-label" hidden>发现间隔（秒）<input id="connect-interval" type="number" value="600" min="60" max="86400" required></label>
+      </details>
+      <footer><button type="button" data-close>取消</button><button type="submit" class="primary" id="connect-submit">开始接入</button></footer>
+    </form>
+  </dialog>
+  <dialog class="server-dialog wide" id="server-view" aria-labelledby="server-title">
+    <div id="server-detail"></div>
+    <div class="server-tabs" aria-label="服务器详情">
+      <button type="button" id="items-tab">发现的工具</button><button type="button" id="jobs-tab">任务记录</button>
+    </div>
+    <form id="items-filters">
+      <select id="items-category" aria-label="富途工具类别" hidden>
+        <option value="">全部工具</option><option value="futu_market">常用行情</option>
+        <option value="futu_quotes">全部只读行情</option>
+      </select>
+      <input id="items-search" type="search" maxlength="120" placeholder="搜索远程工具" aria-label="搜索远程工具">
+      <select id="items-filter" aria-label="工具发现状态">
+        <option value="">全部状态</option><option value="new">待发布</option><option value="current">已发布</option>
+        <option value="changed">有变更</option><option value="review">待复核</option><option value="missing">上游已下架</option>
+      </select>
+      <select id="items-limit" aria-label="发现工具每页条数">
+        <option value="10">每页 10 条</option><option value="20">每页 20 条</option><option value="50">每页 50 条</option>
+      </select>
+      <button>筛选</button>
+    </form>
+    <p id="futu-note" hidden>「常用行情」可直达实时报价、行情快照、当前 K 线和历史 K 线。账户类工具另需授权。</p>
+    <div id="items-selection" hidden>
+      <label><input id="items-select-all" type="checkbox" aria-controls="server-entries">全选本页</label>
+      <span id="items-selection-count" aria-live="polite"></span>
+      <button type="button" class="link" id="items-clear" hidden>清空选择</button>
+    </div>
+    <div id="server-entries"></div>
+    <div class="server-pager" id="items-pager"></div>
+    <footer><button type="button" data-close>关闭</button><button type="button" id="review-selected" class="primary" disabled>核对并发布</button></footer>
+  </dialog>
+  <dialog id="server-review" class="server-dialog wide" aria-labelledby="review-title">
+    <form id="publication-form" autocomplete="off">
+      <h2 id="review-title">核对工具</h2>
+      <p>可沿用原工具名。工具名和分组名对客户端可见。请核对读写属性，并从公开说明中移除上游标识。</p>
+      <div id="review-items"></div>
+      <div id="review-options">
+        <div id="publish-groups">
+          <label>新增工具的目标分组<select id="publish-group" required></select></label>
+          <button type="button" id="more-groups" class="plain" hidden>加载更多</button>
+          <button type="button" id="new-group" class="link">新建分组</button>
+        </div>
+        <label class="check"><input type="checkbox" id="publish-enable">发布后启用新增工具</label>
+        <p class="server-note" id="publish-group-note"></p>
+      </div>
+      <label class="check" id="confirm-read-label"><input type="checkbox" required id="confirm-read">我已确认所选工具均为只读，发布后不能更改读写属性。</label>
+      <footer><button type="button" data-close>返回</button><button type="submit" id="publish-submit" class="primary">确认发布</button></footer>
+    </form>
+  </dialog>
+  <dialog id="server-group" class="server-dialog" aria-labelledby="new-group-title">
+    <form id="new-group-form">
+      <h2 id="new-group-title">新建分组</h2>
+      <label>分组名<input maxlength="64" required placeholder="例如 market" autocomplete="off"></label>
+      <p class="server-note">新分组将立即启用。工具仍需单独发布。</p>
+      <footer><button type="button" data-close>取消</button><button type="submit" class="primary">创建并选用</button></footer>
+    </form>
+  </dialog>
+  <dialog id="server-confirm" class="server-dialog" aria-labelledby="impact-title">
+    <h2 id="impact-title"></h2>
+    <p id="impact-summary"></p><div id="server-affected"></div>
+    <div class="server-pager" id="impact-pager"></div>
+    <footer><button type="button" data-close>取消</button><button type="button" class="primary" id="server-proceed">确认</button></footer>
+  </dialog>
+</body>
+</html>

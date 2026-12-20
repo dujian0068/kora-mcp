@@ -1,0 +1,20 @@
+erDiagram
+    direction TB
+    tool_group ||--o{ tool : "同一分组"
+    tool_source o|--o{ tool : "本地工具无来源"
+    tool {
+        text name PK "唯一公开名"
+        text group_name FK "工具分组"
+        text kind "执行方式"
+        text source_key FK "可选来源"
+        boolean enabled "单项开关"
+        jsonb target "执行目标"
+    }
+    tool_source ||--o{ client_binding : "专属端点"
+    client ||--o{ client_binding : "按客户绑定"
+    client ||--o{ client_grant : "工具或组授权"
+    client o|--o{ principal : "平台身份无客户"
+    principal ||--o{ credential : "凭证"
+    principal o|--o{ audit_event : "操作审计"
+    client o|--o{ call_event : "调用范围"
+    call_event o|..o{ audit_event : "按请求标识关联"

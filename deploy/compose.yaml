@@ -1,0 +1,78 @@
+name: kora-mcp
+
+services:
+  registry:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: registry
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - registry:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "gateway", "-d", "registry"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    depends_on:
+      registry:
+        condition: service_healthy
+    environment:
+      MCP_DATABASE_URL: host=registry port=5432 dbname=registry user=gateway
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      MCP_RUNTIME_PASSWORD: ${MCP_RUNTIME_PASSWORD:?Set MCP_RUNTIME_PASSWORD}
+    command: ["kora-mcp", "init-db", "--provision-runtime"]
+    restart: "no"
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    stop_grace_period: ${MCP_STOP_GRACE_PERIOD:-380s}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      MCP_DATABASE_URL: host=registry port=5432 dbname=registry user=kora_mcp_runtime
+      PGPASSWORD: ${MCP_RUNTIME_PASSWORD:?Set MCP_RUNTIME_PASSWORD}
+      MCP_TOKEN: ${MCP_TOKEN:?Set MCP_TOKEN}
+      MCP_ADMIN_TOKEN: ${MCP_ADMIN_TOKEN:-}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-gateway:8765}
+      MCP_CONFIG_FILE: ${MCP_CONFIG_FILE-examples/local.yaml}
+      MCP_DRAIN_MS: ${MCP_DRAIN_MS:-1000}
+      MCP_DEFAULT_TIMEOUT_MS: ${MCP_DEFAULT_TIMEOUT_MS:-10000}
+      MCP_MAX_RESPONSE_BYTES: ${MCP_MAX_RESPONSE_BYTES:-1048576}
+      MCP_TOOL_MODULES: ${MCP_TOOL_MODULES:-}
+      MCP_WEB_ALLOWED_HOSTS: ${MCP_WEB_ALLOWED_HOSTS:-}
+      MCP_CONTENT_CURSOR_KEY: ${MCP_CONTENT_CURSOR_KEY:-}
+      MCP_SOURCE_BINDINGS: ${MCP_SOURCE_BINDINGS:-}
+      MCP_UPSTREAM_KEYS: ${MCP_UPSTREAM_KEYS:-}
+      MCP_UPSTREAM_KEY_ID: ${MCP_UPSTREAM_KEY_ID:-}
+      MCP_UPSTREAM_TARGETS: ${MCP_UPSTREAM_TARGETS:-}
+      MCP_UPSTREAM_OAUTH_REDIRECT_URI: ${MCP_UPSTREAM_OAUTH_REDIRECT_URI:-}
+      MCP_UPSTREAM_CA: ${MCP_UPSTREAM_CA:-}
+      MCP_UPSTREAM_WORKERS: ${MCP_UPSTREAM_WORKERS:-4}
+      MCP_DATABASE_BINDINGS: ${MCP_DATABASE_BINDINGS:-}
+      INVENTORY_DSN: ${INVENTORY_DSN:-}
+      MCP_MAX_OUTBOUND_BYTES: ${MCP_MAX_OUTBOUND_BYTES:-1048576}
+      MCP_SOURCE_REFS: ${MCP_SOURCE_REFS:-}
+      ORDERS_URL: ${ORDERS_URL:-}
+      ORDERS_TOKEN: ${ORDERS_TOKEN:-}
+      SHIPPING_URL: ${SHIPPING_URL:-}
+      SHIPPING_TOKEN: ${SHIPPING_TOKEN:-}
+    ports:
+      - "127.0.0.1:${MCP_PUBLISHED_PORT:-8765}:8765"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/readyz', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  registry:

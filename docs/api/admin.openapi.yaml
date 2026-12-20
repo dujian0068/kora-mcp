@@ -1,0 +1,1716 @@
+openapi: 3.1.0
+info:
+  title: kora-mcp 网关管理接口
+  version: 1.5.0
+  description: |
+    所有路径相对于 /admin/v1。支持分组、来源、工具的分页和单项读写、远程 MCP 发现、OpenAPI 预览、PostgreSQL 只读查询目录及 YAML 导入。
+    私有管理使用 MCP_ADMIN_TOKEN。业务目录见 public.catalog.openapi.yaml。新 MCP 来源和发布走 ../1.5.0/mcp-servers.openapi.yaml。
+    第四期接入独立认证鉴权、客户端隔离、调试、统计和审计，跨客户端操作仅限平台管理员。
+    管理请求正文限 1 MiB。仅接受 UTF-8 JSON 和导入接口的 UTF-8 YAML，键不可重复。
+    分组、来源和工具的单项 PUT 或 PATCH 不接受查询参数。dry_run 仅适用于批量导入。
+    所有非本地工具的单项保存、跨组预览和启停均须提交已核对的 If-Source-Match。数据库来源的 ETag 同时覆盖部署查询范围。
+    配置小数直接按十进制读写。非零小数和科学计数法展开后最多 324 位小数，最高有效位的十进制指数最多为 308，普通整数单独解析。
+    超出配置范围返回 422 INVALID_CONFIG，内联 OpenAPI 文本解析错误返回 422 INVALID_OPENAPI。
+    非成功响应采用 Error。访问边界、失败处理和第四期授权矩阵见 ../guides/ADMIN.md。
+servers:
+  - url: /admin/v1
+security:
+  - bearerAuth: []
+tags:
+  - {name: catalog, description: 工具、分组和来源的当前定义}
+  - {name: preview, description: 只读预览，确认后按工具逐项保存}
+  - {name: access, description: 第四期规划 · 客户端、身份、凭证、授权与绑定}
+  - {name: operations, description: 第四期规划 · 调试、调用记录、统计和审计}
+paths:
+  /import:
+    post:
+      tags: [catalog]
+      operationId: importConfig
+      summary: 预览或提交一批 YAML 配置
+      description: |
+        正文为 UTF-8 YAML 原文，最多 1 MiB。按名称组织 groups、sources、tools，可省略未修改的类别。
+        同名同内容跳过。同名不同内容且未允许更新时返回 412。整批提交或回滚，不删除未列项。
+        更换已登记的本地处理器或在本地与外部工具之间切换类型时，预览与提交均返回 422，整批取消。
+        覆盖导入时先以 dry_run=true 和 update=true 预览。确认变更统计、will_enable 和 affected_tools 后，
+        使用相同正文和 update 值，将 dry_run 改为 false，并原样发送 X-Preview-Token，缺少返回 428。
+        仅新增时确认头可选。提供该头的正式提交会复核正文、更新模式、规范化配置及相关记录的写入条件。
+        导入工具时在事务内按最终来源记录校验部署绑定。数据库工具还会核对获批查询的表、列、筛选和限制，范围变化按配置更新处理。
+        条件失效返回 412，应重新预览。YAML 禁用别名，工具声明遵守 ToolConfig 的大小和校验规则。
+      parameters:
+        - name: dry_run
+          in: query
+          description: 设为 false 才提交，预览校验后回滚
+          schema: {type: boolean, default: true}
+        - name: update
+          in: query
+          description: 允许替换同名且内容不同的记录。预览及提交取值须相同。
+          schema: {type: boolean, default: false}
+        - name: X-Preview-Token
+          in: header
+          description: 取对应预览响应中的 preview_token。仅在 dry_run=false 且 update=true 时必填。
+          schema: {$ref: '#/components/schemas/ConfirmationToken'}
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema: {type: string}
+            example: |
+              groups:
+                math:
+                  enabled: true
+      responses:
+        '200':
+          description: 各类记录的合计变更数量和预览标记
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportResult'}
+              examples:
+                preview:
+                  value:
+                    created: 1
+                    updated: 0
+                    skipped: 0
+                    dry_run: true
+                    will_enable: []
+                    affected_tools: []
+                    preview_token: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                committed:
+                  value: {created: 1, updated: 0, skipped: 0, dry_run: false}
+        '400': {$ref: '#/components/responses/Error'}
+        '412': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '428': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /groups:
+    get:
+      tags: [catalog]
+      operationId: listGroups
+      summary: 分页列出分组
+      parameters:
+        - {$ref: '#/components/parameters/includeTotal'}
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 分页列出分组
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GroupList'}
+        '413':
+          description: 累计读取量或含签名游标的整页响应超过 MCP_MAX_RESPONSE_BYTES。保留当前游标并缩小 limit。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /groups/{group_name}:
+    get:
+      tags: [catalog]
+      operationId: getGroup
+      summary: 读取分组及可选的启用影响清单
+      parameters:
+        - {$ref: '#/components/parameters/group_name'}
+        - name: impact
+          in: query
+          description: 取 true 时同时返回开关已开启的组内工具和确认令牌。清单最多 4096 条，另受累计读取和响应字节限制。
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: 启用分组前，核对各成员、来源和副作用。确认时同时使用本次响应的 ETag 与 impact_token。
+          headers:
+            ETag: {$ref: '#/components/headers/RowETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GroupDetail'}
+              example:
+                group_name: orders
+                config: {enabled: false}
+                affected_tools:
+                  - {name: calculator, source_key: null, side_effects: false}
+                  - {name: create_order, source_key: orders_api, side_effects: true}
+                impact_token: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        '400': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      tags: [catalog]
+      operationId: putGroup
+      summary: 创建或原位修改一个分组
+      description: |
+        创建时发送 If-None-Match 星号，修改时用 If-Match 携带上次读取的 ETag。两者必须且只能选一个，成功即生效。
+        将停用的分组恢复为启用时，先通过 GET 并附上 impact=true 核对清单。存在开关已开启的工具时，缺少确认返回 428 IMPACT_REQUIRED。
+        清单为空时也建议提交确认令牌，避免遗漏预览后新启用的成员。分组、成员或来源变化导致确认过期时返回 412，请重新核对后再提交。
+        停用分组、创建分组及保持启用状态均无需读取清单或提交确认。
+      parameters:
+        - {$ref: '#/components/parameters/group_name'}
+        - {$ref: '#/components/parameters/rowNew'}
+        - {$ref: '#/components/parameters/rowMatch'}
+        - name: X-Impact-Token
+          in: header
+          description: 恢复分组时原样提交已核对的 impact_token，与本次预览的 If-Match 配套使用。
+          schema: {$ref: '#/components/schemas/ConfirmationToken'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Group'}
+      responses:
+        '200':
+          description: 已修改，返回当前记录
+          headers:
+            ETag: {$ref: '#/components/headers/RowETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GroupRecord'}
+        '201':
+          description: 已创建，返回当前记录
+          headers:
+            ETag: {$ref: '#/components/headers/RowETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GroupRecord'}
+        '400': {$ref: '#/components/responses/Error'}
+        '412': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '428': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /sources:
+    get:
+      tags: [catalog]
+      operationId: listSources
+      summary: 分页列出来源
+      description: 每行返回带双引号的 etag，可用于预览、发现和工具登记时的 If-Source-Match。
+      parameters:
+        - {$ref: '#/components/parameters/includeTotal'}
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 分页列出来源
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceList'}
+        '413':
+          description: 累计读取量或含签名游标的整页响应超过 MCP_MAX_RESPONSE_BYTES。保留当前游标并缩小 limit。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /sources/{source_key}:
+    get:
+      tags: [catalog]
+      operationId: getSource
+      summary: 读取来源的当前定义和可选的影响清单
+      parameters:
+        - {$ref: '#/components/parameters/source_key'}
+        - name: impact
+          in: query
+          description: 取 true 时额外返回 affected_tools 和 impact_token。清单最多 4096 项，另受累计字节上限约束。
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: 读取当前定义。确认影响时同时使用 ETag 和正文中的 impact_token。
+          headers:
+            ETag: {$ref: '#/components/headers/RowETag'}
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: '#/components/schemas/SourceRecord'}
+                  - {$ref: '#/components/schemas/ManagedSource'}
+              example:
+                source_key: orders_api
+                config:
+                  kind: http
+                  endpoint_ref: 'env:ORDERS_URL'
+                  secret_ref: 'env:ORDERS_TOKEN'
+                  options: {binding_mode: shared}
+                affected_tools: [query_order]
+                impact_token: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        '413': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      tags: [catalog]
+      operationId: putSource
+      summary: 新建 HTTP 或数据库来源，原位修改未接管来源
+      description: |
+        创建使用 If-None-Match 星号，更新使用 If-Match 携带来源 ETag，两者必须且只能选一个。
+        新 MCP 来源走 POST /mcp-servers。托管来源的旧写入与旧发现入口返回 409 MANAGED_SOURCE。
+        修改前先 GET 此来源并附上 impact=true。配置变化且存在已启用的引用工具时必须确认影响。
+        未确认、来源变化、清单变化或同名工具被重新保存均返回 412。仍被引用的来源不能切换协议，违反约束返回 422。
+      parameters:
+        - {$ref: '#/components/parameters/source_key'}
+        - {$ref: '#/components/parameters/rowNew'}
+        - {$ref: '#/components/parameters/rowMatch'}
+        - name: X-Impact-Token
+          in: header
+          description: 仅用于修改已有来源。确认清单后原样提交 impact_token，绑定来源键、来源 ETag 和各已启用引用工具的名称与写入令牌。
+          schema: {$ref: '#/components/schemas/ConfirmationToken'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Source'}
+            example: {kind: http, endpoint_ref: 'env:ORDERS_URL'}
+      responses:
+        '200':
+          description: 已修改，返回当前记录
+          headers:
+            ETag: {$ref: '#/components/headers/RowETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceRecord'}
+        '201':
+          description: 已创建，返回当前记录
+          headers:
+            ETag: {$ref: '#/components/headers/RowETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceRecord'}
+        '400': {$ref: '#/components/responses/Error'}
+        '412': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '428': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /local-handlers:
+    get:
+      tags: [catalog]
+      operationId: listLocalHandlers
+      summary: 分页查看当前进程已安装的本地工具声明
+      description: 仅供管理员查阅。按声明的工具名升序返回停用状态的草稿，包含处理器标识和输入声明。不会登记工具、执行处理器或检查外部依赖。
+      parameters:
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 本地工具草稿和下一页游标
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  next_cursor: {type: [string, 'null']}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, config]
+                      properties:
+                        name: {$ref: '#/components/schemas/Key'}
+                        config:
+                          allOf:
+                            - {$ref: '#/components/schemas/ToolConfig'}
+                            - properties:
+                                kind: {const: local}
+                                enabled: {const: false}
+        '400': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /tools:
+    $ref: './admin.tools.openapi.yaml#/paths/~1tools'
+  /tools/{id}:
+    $ref: './admin.tools.openapi.yaml#/paths/~1tools~1{id}'
+  /tools/{id}/move-preview:
+    $ref: './admin.tools.openapi.yaml#/paths/~1tools~1{id}~1move-preview'
+  /openapi/preview:
+    post:
+      tags: [preview]
+      operationId: previewOpenAPI
+      summary: 离线预览 OpenAPI 操作及其与现有 HTTP 工具的差异
+      description: |
+        使用已登记的 HTTP 来源和已存在的分组。传 group_name 浏览整个文档，或仅传 operations 选择、重命名和分组。两种模式互斥。
+        支持 OpenAPI 3.0.x 和 3.1.x。按 paths 顺序枚举，文档最多 8192 个操作，逐项选择最多 200 项。
+        支持标量路径、查询及业务请求头参数。POST、PUT 和 PATCH 可将 application/json 对象的一级字段平铺为输入。
+        requestBody.required 默认 false。省略可选体全部字段时不发送正文，提供任一字段时需满足对象内的必填字段约束。
+        读取一致的 2xx 成功结构。JSON 对象声明 properties 时只提取已声明的一级字段，省略只写字段。
+        投影无法保证满足必填字段、属性数量或对象常量等限制时，操作列入 issues。
+        无内容声明的成功状态码写入 empty_response_statuses，匹配且正文为零字节时返回空对象。声明 JSON 时仍要求有效 JSON。
+        只解析当前文档 components 下的同类型命名引用。忽略文档中的服务器、认证方案、示例和默认值。
+        远程或循环引用、不支持的操作及无法映射的结构逐项写入 issues，不影响其余候选。空页也应核对 next_cursor。
+        仅在可转换操作之间判断同名冲突。每页最多额外核对 200 个跨页同名操作，超出时将未确认项列入 issues，可单独选择操作复核。
+        翻页保持请求正文及键顺序不变。游标绑定正文、来源及来源 ETag，失效返回 400。响应过大可保持游标并缩小 limit。
+        本接口不写入工具表。确认后逐项调用 putTool，使用候选 config 和 If-Source-Match。新建使用 If-None-Match 星号，
+        更新使用候选 etag 作为 If-Match。文档内重名可单独选择操作复核。与已登记的其他映射冲突时须改名，跨组更新另需 previewToolMove。
+      parameters:
+        - {$ref: '#/components/parameters/previewSourceMatch'}
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImportRequest'}
+            example:
+              source_key: orders_api
+              document:
+                openapi: 3.1.0
+                info: {title: 订单示例, version: '1.0.0'}
+                paths:
+                  '/orders/{order_id}':
+                    get:
+                      operationId: query_order
+                      summary: 按订单号查询订单状态
+                      parameters:
+                        - {in: path, name: order_id, required: true, schema: {type: string}}
+                        - {in: header, name: X-Locale, schema: {type: string}}
+                      responses:
+                        '200':
+                          description: 订单状态
+                          content:
+                            application/json:
+                              schema: {type: object, properties: {status: {type: string}}}
+              operations:
+                - {method: GET, path: '/orders/{order_id}', name: query_order, group_name: orders}
+      responses:
+        '200':
+          description: 本页候选、转换问题、来源 ETag 和下一页游标。候选默认停用，非 GET 操作标记为有副作用。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OpenAPIPreview'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '412': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /sources/{source_key}/catalog:
+    get:
+      tags: [preview]
+      operationId: getDatabaseCatalog
+      summary: 读取 PostgreSQL 来源获批的只读查询、表和字段
+      description: |
+        仅适用于 database 来源，无查询参数。读取部署者在 MCP_DATABASE_BINDINGS 中批准的查询，
+        连接业务数据库核对表、列、读取权限和字段类型。返回可用性、过滤列、行数与超时上限，不返回连接串或业务行数据。
+        路径不是数据库来源时返回 400，部署绑定失效返回 422，业务数据库不可用或繁忙返回 502，超时返回 504。
+        注册数据库工具时，选取可用的 query_id 并将 source_etag 连同双引号作为 If-Source-Match。
+        numeric 按精确十进制字符串收发。real 和 double precision 列不可用，包含此类列的查询也不可用。
+      parameters:
+        - {$ref: '#/components/parameters/source_key'}
+        - {$ref: '#/components/parameters/previewSourceMatch'}
+      responses:
+        '200':
+          description: 当前来源的部署范围和数据库可读性
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DatabaseCatalog'}
+              example:
+                source_etag: '"00000000-0000-4000-8000-000000000103"'
+                max_rows: 100
+                timeout_ms: 3000
+                queries:
+                  - query_id: inventory_by_sku
+                    schema: public
+                    table: inventory
+                    columns:
+                      - {name: sku, type: text, available: true}
+                      - {name: warehouse, type: text, available: true}
+                      - {name: quantity, type: integer, available: true}
+                    filters: [sku]
+                    available: true
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '412': {$ref: '#/components/responses/Error'}
+        '413':
+          description: 查询目录超过响应上限。该接口不分页，请减少单个来源的查询或列数，或调整 MCP_MAX_RESPONSE_BYTES。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /sources/{source_key}/discover:
+    post:
+      tags: [preview]
+      operationId: discoverSource
+      summary: 从未接管的已认证 MCP 来源分页预览工具
+      description: |
+        目标分组必须存在。按 limit 切分单个上游页后再过滤，items 为空时仍应检查 next_cursor。
+        每次请求在独立上游会话内从第一页回读，校验已读页的内容摘要和是否仍有下一页。
+        游标绑定来源键、来源 ETag 及请求筛选条件，失效返回 400。已读页发生变化返回 409 PREVIEW_CHANGED。
+        游标失效或已读页变化后应清空旧候选和翻页记录，保留筛选条件并从第一页重新预览。
+        每次含回读最多扫描 32 个上游页、8192 个工具、8 MiB 规范化页数据，超限返回 502 PREVIEW_LIMIT。
+        上游会话限时 30 秒。游标循环、上游异常或上游单次响应超限返回 502。
+        单次上游响应和候选结果分别受 MCP_MAX_RESPONSE_BYTES 限制，默认 1 MiB。候选结果过大返回 413，可缩小 limit。
+        发现结果的 source_etag 用于后续保存 MCP 工具时的 If-Source-Match。
+      parameters:
+        - {$ref: '#/components/parameters/source_key'}
+        - {$ref: '#/components/parameters/previewSourceMatch'}
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Discovery'}
+            example: {group_name: orders, names: [lookup], public_names: {lookup: shipping_lookup}}
+      responses:
+        '200':
+          description: 本页候选、问题及上游来源记录的 ETag
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DiscoveryPreview'}
+              example:
+                source_etag: '"00000000-0000-4000-8000-000000000102"'
+                items:
+                  - name: shipping_lookup
+                    status: new
+                    config:
+                      kind: mcp
+                      group_name: orders
+                      source_key: shipping_mcp
+                      enabled: false
+                      description: 查询物流状态
+                      timeout_ms: 10000
+                      side_effects: true
+                      input_schema: {type: object}
+                      target: {remote_name: lookup}
+                issues: []
+                next_cursor: null
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '412': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /clients:
+    get:
+      tags: [access]
+      operationId: listClients
+      summary: 列出可管理的客户端
+      parameters:
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 列出可管理的客户端
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientList'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [access]
+      operationId: createClient
+      summary: 创建客户端，初始授权为空
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewClient'}
+      responses:
+        '201':
+          description: 创建客户端，初始授权为空
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Client'}
+        default: {$ref: '#/components/responses/Error'}
+  /clients/{client_id}:
+    patch:
+      tags: [access]
+      operationId: updateClient
+      summary: 更新客户端名称或启停状态
+      parameters:
+        - {$ref: '#/components/parameters/client_id'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RecordChange'}
+      responses:
+        '200':
+          description: 更新客户端名称或启停状态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Client'}
+        default: {$ref: '#/components/responses/Error'}
+  /principals:
+    get:
+      tags: [access]
+      operationId: listPrincipals
+      summary: 列出范围内的身份
+      parameters:
+        - {$ref: '#/components/parameters/clientFilter'}
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 列出范围内的身份
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PrincipalList'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [access]
+      operationId: createPrincipal
+      summary: 创建身份，不自动签发凭证
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewPrincipal'}
+      responses:
+        '201':
+          description: 创建身份，不自动签发凭证
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Principal'}
+        default: {$ref: '#/components/responses/Error'}
+  /principals/{principal_id}:
+    patch:
+      tags: [access]
+      operationId: updatePrincipal
+      summary: 更新身份名称或启停状态，不改变所属客户端与角色
+      parameters:
+        - {$ref: '#/components/parameters/principal_id'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RecordChange'}
+      responses:
+        '200':
+          description: 更新身份名称或启停状态，不改变所属客户端与角色
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Principal'}
+        default: {$ref: '#/components/responses/Error'}
+  /principals/{principal_id}/credentials:
+    get:
+      tags: [access]
+      operationId: listCredentials
+      summary: 列出凭证元数据，不含令牌和摘要
+      parameters:
+        - {$ref: '#/components/parameters/principal_id'}
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 列出凭证元数据，不含令牌和摘要
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CredentialList'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [access]
+      operationId: issueCredential
+      summary: 签发凭证，令牌仅在本次响应中出现
+      parameters:
+        - {$ref: '#/components/parameters/principal_id'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueRequest'}
+      responses:
+        '201':
+          description: 签发凭证，令牌仅在本次响应中出现
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssuedCredential'}
+        default: {$ref: '#/components/responses/Error'}
+  /credentials/{credential_id}:
+    delete:
+      tags: [access]
+      operationId: revokeCredential
+      summary: 撤销凭证，已撤销的凭证再次请求仍成功
+      parameters:
+        - {$ref: '#/components/parameters/credential_id'}
+      responses:
+        '204':
+          description: 已撤销
+        default: {$ref: '#/components/responses/Error'}
+  /clients/{client_id}/grants:
+    get:
+      tags: [access]
+      operationId: getGrants
+      summary: 查看客户端工具及组授权
+      parameters:
+        - {$ref: '#/components/parameters/client_id'}
+      responses:
+        '200':
+          description: 查看客户端工具及组授权
+          headers:
+            ETag: {$ref: '#/components/headers/PolicyETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Grants'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      tags: [access]
+      operationId: replaceGrants
+      summary: 整体替换授权，两个空数组撤销全部授权
+      parameters:
+        - {$ref: '#/components/parameters/client_id'}
+        - {$ref: '#/components/parameters/policyMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Grants'}
+      responses:
+        '200':
+          description: 整体替换授权，两个空数组撤销全部授权
+          headers:
+            ETag: {$ref: '#/components/headers/PolicyETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Grants'}
+        '412': {$ref: '#/components/responses/Error'}
+        '428': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /clients/{client_id}/bindings/{source_key}:
+    get:
+      tags: [access]
+      operationId: getBinding
+      summary: 查看该客户端的来源绑定
+      parameters:
+        - {$ref: '#/components/parameters/client_id'}
+        - {$ref: '#/components/parameters/source_key'}
+      responses:
+        '200':
+          description: 查看该客户端的来源绑定
+          headers:
+            ETag: {$ref: '#/components/headers/PolicyETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Binding'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      tags: [access]
+      operationId: putBinding
+      summary: 创建、替换或停用客户端来源绑定
+      parameters:
+        - {$ref: '#/components/parameters/client_id'}
+        - {$ref: '#/components/parameters/source_key'}
+        - {$ref: '#/components/parameters/bindingMatch'}
+        - {$ref: '#/components/parameters/bindingNew'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Binding'}
+      responses:
+        '200':
+          description: 创建、替换或停用客户端来源绑定
+          headers:
+            ETag: {$ref: '#/components/headers/PolicyETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Binding'}
+        '412': {$ref: '#/components/responses/Error'}
+        '428': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /debug/calls:
+    post:
+      tags: [operations]
+      operationId: debugTool
+      summary: 使用目标客户端的当前授权和来源绑定调试工具
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DebugInput'}
+      responses:
+        '200':
+          description: 使用目标客户端的当前授权和来源绑定调试工具
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DebugResult'}
+        '409': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /calls:
+    get:
+      tags: [operations]
+      operationId: listCalls
+      summary: 按 started_at 倒序查询调用记录
+      parameters:
+        - {$ref: '#/components/parameters/from'}
+        - {$ref: '#/components/parameters/to'}
+        - {$ref: '#/components/parameters/clientFilter'}
+        - {$ref: '#/components/parameters/toolFilter'}
+        - {$ref: '#/components/parameters/sourceFilter'}
+        - {$ref: '#/components/parameters/channel'}
+        - {$ref: '#/components/parameters/outcome'}
+        - {$ref: '#/components/parameters/requestFilter'}
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 按时间倒序查询调用记录
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CallList'}
+        default: {$ref: '#/components/responses/Error'}
+  /stats:
+    get:
+      tags: [operations]
+      operationId: getStatistics
+      summary: 按 started_at 统计，默认只计入 business 渠道
+      parameters:
+        - {$ref: '#/components/parameters/from'}
+        - {$ref: '#/components/parameters/to'}
+        - {$ref: '#/components/parameters/clientFilter'}
+        - {$ref: '#/components/parameters/toolFilter'}
+        - {$ref: '#/components/parameters/sourceFilter'}
+        - {$ref: '#/components/parameters/channel'}
+      responses:
+        '200':
+          description: 统计指定范围内的调用结果及耗时
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Stats'}
+        default: {$ref: '#/components/responses/Error'}
+  /audits:
+    get:
+      tags: [operations]
+      operationId: listAuditEvents
+      summary: 查询脱敏审计记录
+      parameters:
+        - {$ref: '#/components/parameters/from'}
+        - {$ref: '#/components/parameters/to'}
+        - {$ref: '#/components/parameters/clientFilter'}
+        - {$ref: '#/components/parameters/actorFilter'}
+        - {$ref: '#/components/parameters/requestFilter'}
+        - {$ref: '#/components/parameters/actionFilter'}
+        - {$ref: '#/components/parameters/decision'}
+        - {$ref: '#/components/parameters/cursor'}
+        - {$ref: '#/components/parameters/limit'}
+      responses:
+        '200':
+          description: 查询脱敏审计记录
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuditList'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+  headers:
+    RowETag:
+      description: 由写入令牌生成的条件值。数据库来源还覆盖该来源的部署查询配置，不包含连接串值。保留双引号原样回传。
+      schema: {$ref: '#/components/schemas/RowTag'}
+    PolicyETag:
+      description: 授权使用 grants_revision，绑定使用 revision，均带双引号
+      schema: {$ref: '#/components/schemas/PolicyTag'}
+    NoStore:
+      required: true
+      schema: {type: string, const: no-store}
+  responses:
+    Error:
+      description: 失败响应。400 请求无效、401 凭证无效、403 入口未启用或无权限、404 资源不存在、409 预览变化或冲突、412 前置条件失效、413 内容超限、422 配置校验失败、428 前置条件缺失、502 上游访问失败、503 服务不可用或实例正在摘流（SERVER_DRAINING）、504 业务数据库超时。
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            code: PRECONDITION_FAILED
+            message: 当前记录已经变更，请重新读取。
+            request_id: 00000000-0000-4000-8000-000000000001
+  parameters:
+    includeTotal: {name: include_total, in: query, description: 统计符合筛选条件的全部记录, schema: {type: boolean, default: false}}
+    name: {name: name, in: path, required: true, schema: {$ref: '#/components/schemas/BusinessName'}}
+    source_key: {name: source_key, in: path, required: true, schema: {$ref: '#/components/schemas/Key'}}
+    group_name: {name: group_name, in: path, required: true, schema: {$ref: '#/components/schemas/Key'}}
+    client_id: {name: client_id, in: path, required: true, schema: {$ref: '#/components/schemas/ID'}}
+    principal_id: {name: principal_id, in: path, required: true, schema: {$ref: '#/components/schemas/ID'}}
+    credential_id: {name: credential_id, in: path, required: true, schema: {$ref: '#/components/schemas/ID'}}
+    groupName: {name: group_name, in: query, schema: {$ref: '#/components/schemas/Key'}}
+    sourceFilter: {name: source_key, in: query, schema: {$ref: '#/components/schemas/Key'}}
+    toolFilter: {name: name, in: query, schema: {$ref: '#/components/schemas/ToolName'}}
+    clientFilter: {name: client_id, in: query, schema: {$ref: '#/components/schemas/ID'}}
+    actorFilter: {name: principal_id, in: query, schema: {$ref: '#/components/schemas/ID'}}
+    requestFilter: {name: request_id, in: query, schema: {$ref: '#/components/schemas/ID'}}
+    channel: {name: channel, in: query, schema: {$ref: '#/components/schemas/Channel'}}
+    outcome: {name: outcome, in: query, schema: {$ref: '#/components/schemas/Outcome'}}
+    decision: {name: decision, in: query, schema: {$ref: '#/components/schemas/Decision'}}
+    from: {name: from, in: query, required: true, description: 含起始时间, schema: {type: string, format: date-time}}
+    to: {name: to, in: query, required: true, description: 不含结束时间, schema: {type: string, format: date-time}}
+    actionFilter: {name: action, in: query, schema: {type: string}}
+    cursor: {name: cursor, in: query, description: 上页返回的不透明 next_cursor，需沿用相同筛选条件, schema: {type: string, minLength: 1, maxLength: 8192}}
+    limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    rowNew: {name: If-None-Match, in: header, description: 仅用于首次创建，与 If-Match 互斥, schema: {type: string, const: '*'}}
+    rowMatch: {name: If-Match, in: header, description: 修改时必填，取该资源的 ETag，与 If-None-Match 互斥, schema: {$ref: '#/components/schemas/RowTag'}}
+    currentToolMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: 已核对的工具详情响应头 ETag 或列表行 etag，保留双引号。
+      schema: {$ref: '#/components/schemas/RowTag'}
+    toolSourceMatch:
+      name: If-Source-Match
+      in: header
+      description: |
+        HTTP、MCP 和数据库工具必填，本地工具省略。取已核对的工具列表、预览、数据库目录或工具详情中的 source_etag，
+        也可使用对应来源列表行的 etag 或来源详情响应头 ETag。保留双引号，只提交一次。
+        HTTP 和 MCP 来源条件覆盖端点变量的当前地址，数据库来源条件覆盖查询目录。已确认地址或范围变化时须重新读取。
+      schema: {$ref: '#/components/schemas/RowTag'}
+      example: '"00000000-0000-4000-8000-000000000102"'
+    previewSourceMatch:
+      name: If-Source-Match
+      in: header
+      required: false
+      description: |
+        如已核对来源，首次预览、翻页和改名复核时均沿用该来源的 etag 或 ETag，保留双引号。
+        重复或格式无效返回 400，来源或数据库部署范围已变化返回 412。收到 412 后应重新核对来源，禁止自动换用新条件。
+      schema: {$ref: '#/components/schemas/RowTag'}
+    policyMatch: {name: If-Match, in: header, required: true, description: 客户端 grants_revision, schema: {$ref: '#/components/schemas/PolicyTag'}}
+    bindingMatch: {name: If-Match, in: header, description: 修改绑定必填，值为当前绑定 revision, schema: {$ref: '#/components/schemas/PolicyTag'}}
+    bindingNew: {name: If-None-Match, in: header, description: 首次创建绑定必填，和 If-Match 互斥, schema: {type: string, const: '*'}}
+  schemas:
+    ID: {type: string, format: uuid}
+    NullableID: {type: [string, 'null'], format: uuid}
+    Key: {type: string, pattern: '^[A-Za-z0-9_-]{1,64}$'}
+    ToolName:
+      $ref: '#/components/schemas/Key'
+      description: 以工具名精确查找。server_status 是保留名。
+    BusinessName:
+      allOf:
+        - {$ref: '#/components/schemas/ToolName'}
+        - not: {const: server_status}
+    RowTag:
+      type: string
+      pattern: '^"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"$'
+      example: '"00000000-0000-4000-8000-000000000101"'
+    ConfirmationToken:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: 由服务签发的确认摘要，原样回传，不含双引号。来源影响、跨组移动和导入预览的令牌不能互用。
+    MovePreview:
+      type: object
+      additionalProperties: false
+      required: [name, from_group, to_group, from_enabled, to_enabled, will_enable, move_token]
+      properties:
+        name: {$ref: '#/components/schemas/BusinessName'}
+        from_group: {$ref: '#/components/schemas/Key'}
+        to_group: {$ref: '#/components/schemas/Key'}
+        from_enabled: {type: boolean}
+        to_enabled: {type: boolean}
+        will_enable:
+          description: 按工具与组的开关判断，从不可见变为可见时列出该工具名，否则为空。实际可用性还取决于部署配置。
+          type: array
+          maxItems: 1
+          items: {$ref: '#/components/schemas/BusinessName'}
+        move_token: {$ref: '#/components/schemas/ConfirmationToken'}
+    ImportResult:
+      type: object
+      additionalProperties: false
+      required: [created, updated, skipped, dry_run]
+      properties:
+        created: {type: integer, minimum: 0}
+        updated: {type: integer, minimum: 0}
+        skipped: {type: integer, minimum: 0}
+        dry_run: {type: boolean}
+        will_enable:
+          $ref: '#/components/schemas/Names'
+          description: 即将打开开关的工具，以及因组启用、跨组移动或重新确认数据库查询而恢复可见的工具。
+        affected_tools: {$ref: '#/components/schemas/AffectedTools'}
+        schema_literals:
+          type: object
+          description: 仅在预览的输入或输出声明含小数或科学计数法时提供。分别统计数字与保留为字符串的数量。
+          additionalProperties: false
+          required: [number, string]
+          properties:
+            number: {type: integer, minimum: 0}
+            string: {type: integer, minimum: 0}
+        database_queries:
+          type: array
+          description: 预览涉及新增或更新数据库工具时列出按来源和查询合并的实际表、列和限制，不含连接值。
+          items:
+            type: object
+            additionalProperties: false
+            required: [source_key, query, tools]
+            properties:
+              source_key: {$ref: '#/components/schemas/Key'}
+              query: {$ref: '#/components/schemas/DatabaseQueryPolicy'}
+              tools: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/BusinessName'}}
+        preview_token: {$ref: '#/components/schemas/ConfirmationToken'}
+      if: {properties: {dry_run: {const: true}}}
+      then: {required: [will_enable, affected_tools, preview_token]}
+      else:
+        properties: {will_enable: false, affected_tools: false, schema_literals: false, database_queries: false, preview_token: false}
+    AffectedTools:
+      type: array
+      maxItems: 4096
+      uniqueItems: true
+      items: {$ref: '#/components/schemas/BusinessName'}
+      description: 引用待变更来源的已启用工具名，含停用分组内开关仍开的工具。
+    PolicyCounter: {type: integer, minimum: 1}
+    PolicyTag: {type: string, pattern: '^"[1-9][0-9]*"$', example: '"3"'}
+    Channel: {type: string, enum: [business, debug, diagnostic]}
+    Outcome: {type: string, enum: [success, error, timeout, rejected]}
+    Decision: {type: string, enum: [allow, deny]}
+    EndpointRef: {type: string, maxLength: 132, pattern: '^env:(?!(?:MCP_|POSTGRES_|PGPASSWORD|PGPASSFILE|DATABASE_URL))[A-Z_][A-Z0-9_]*$', example: 'env:ORDERS_URL'}
+    SecretRef: {type: [string, 'null'], maxLength: 132, pattern: '^env:(?!(?:MCP_|POSTGRES_|PGPASSWORD|PGPASSFILE|DATABASE_URL))[A-Z_][A-Z0-9_]*$', example: 'env:ORDERS_TOKEN'}
+    Error:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        request_id: {$ref: '#/components/schemas/ID'}
+    Group:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    Source:
+      type: object
+      additionalProperties: false
+      description: |
+        该结构适用于环境变量来源。存量 MCP 来源必须配置凭据。HTTP 和 MCP 携带凭据时必须使用 HTTPS，且来源名、kind、endpoint_ref、secret_ref
+        整组匹配部署方 MCP_SOURCE_BINDINGS 中的配置，端点和令牌均须可用。端点引用与令牌引用不能相同。
+        登记、修改、移动、启用工具及批量导入时复核引用来源的部署绑定。携带凭据的来源绑定撤销后，禁止新建关联工具，包括停用状态的工具。
+        无凭据的 HTTP 来源可省略 secret_ref 或传 null，也可通过 MCP_SOURCE_REFS 仅批准端点变量。
+        已配置精确绑定时不得回退到 MCP_SOURCE_REFS。未批准或缺少值的无凭据端点可先登记，使用时仍需核对。
+        HTTP(S) 端点禁止内嵌用户信息、查询串或片段。
+        database 使用独立的 MCP_DATABASE_BINDINGS，来源名和 endpoint_ref 必须匹配部署配置。
+        endpoint_ref 引用 PostgreSQL 只读账户连接串，包含 host、user 和 dbname。仅允许省略 secret_ref 或传 null。
+      required: [kind, endpoint_ref]
+      properties:
+        kind: {type: string, enum: [http, mcp, database]}
+        endpoint_ref: {$ref: '#/components/schemas/EndpointRef'}
+        secret_ref: {$ref: '#/components/schemas/SecretRef'}
+        options:
+          type: object
+          additionalProperties: false
+          description: 当前只支持共享配置。第四期再引入客户专属绑定。
+          properties:
+            binding_mode: {type: string, const: shared, default: shared}
+      if: {properties: {kind: {const: database}}}
+      then: {properties: {secret_ref: {type: 'null'}}}
+    GroupRecord:
+      type: object
+      required: [group_name, config]
+      properties:
+        group_name: {$ref: '#/components/schemas/Key'}
+        config: {$ref: '#/components/schemas/Group'}
+    GroupDetail:
+      allOf:
+        - {$ref: '#/components/schemas/GroupRecord'}
+        - type: object
+          properties:
+            affected_tools:
+              type: array
+              maxItems: 4096
+              uniqueItems: true
+              description: 按名称排序，列出自身开关已开启的组内工具。实际可用性仍受来源绑定和访问策略约束。
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, source_key, side_effects]
+                properties:
+                  name: {$ref: '#/components/schemas/BusinessName'}
+                  source_key:
+                    description: 本地工具为 null，其余工具为来源名。
+                    oneOf:
+                      - {$ref: '#/components/schemas/Key'}
+                      - {type: 'null'}
+                  side_effects: {type: boolean, description: 工具声明的副作用标志。}
+            impact_token:
+              $ref: '#/components/schemas/ConfirmationToken'
+              description: 仅在 impact=true 时返回，签名覆盖分组名和 ETag、成员清单与各成员写入令牌、各来源有效标记。
+          dependentRequired:
+            affected_tools: [impact_token]
+            impact_token: [affected_tools]
+    ManagedSource:
+      type: object
+      additionalProperties: false
+      required: [kind, source_key, server_id, source_etag]
+      properties:
+        kind: {const: mcp}
+        source_key: {$ref: '#/components/schemas/Key'}
+        server_id: {type: string, format: uuid}
+        source_etag: {$ref: '#/components/schemas/RowTag'}
+    ManagedBinding:
+      type: object
+      properties:
+        server_id: {type: string, format: uuid}
+        remote_name: {type: string}
+        discovery_status: {enum: [current, changed, missing, review, null]}
+        blocked_reason: {type: [string, 'null']}
+      dependentRequired:
+        server_id: [remote_name, discovery_status, blocked_reason, source_etag]
+    SourceRecord:
+      type: object
+      required: [source_key, config]
+      properties:
+        source_key: {$ref: '#/components/schemas/Key'}
+        config: {$ref: '#/components/schemas/Source'}
+        affected_tools: {$ref: '#/components/schemas/AffectedTools'}
+        impact_token:
+          $ref: '#/components/schemas/ConfirmationToken'
+          description: 仅 GET 单项且 impact=true 时与 affected_tools 一起返回。签名覆盖来源键、来源 ETag 及清单内各工具的名称和写入令牌。
+      dependentRequired:
+        affected_tools: [impact_token]
+        impact_token: [affected_tools]
+    ToolConfig:
+      description: 创建、完整保存或导入工具使用的配置。数据库工具的筛选字段必须显式声明受支持的标量类型。
+      allOf:
+        - {$ref: '#/components/schemas/StoredToolConfig'}
+        - if: {properties: {kind: {const: database}}}
+          then:
+            properties:
+              input_schema:
+                properties:
+                  properties:
+                    additionalProperties:
+                      type: object
+                      required: [type]
+                      properties:
+                        type: {enum: [string, integer, boolean]}
+    StoredToolConfig:
+      type: object
+      additionalProperties: false
+      description: |
+        注册时的配置及补齐默认值后的配置各限 64 KiB，按紧凑 UTF-8 JSON 计算。
+        输入和可选输出须为对象型 JSON Schema，按 Draft 2020-12 校验，只允许文档内引用。
+        本地工具的输入声明须与已安装的处理器匹配，标题和描述可调整。本地别名不得占用其他已安装处理器声明的工具名。
+      required: [group_name, kind, description, side_effects, input_schema, target]
+      properties:
+        group_name: {$ref: '#/components/schemas/Key'}
+        enabled: {type: boolean, default: false, description: 明确确认启用时填 true。完整替换中省略时按 false 处理。}
+        kind: {type: string, enum: [local, http, mcp, database]}
+        description: {type: string, minLength: 1, maxLength: 8192, pattern: '\S'}
+        timeout_ms: {type: integer, minimum: 1, maximum: 300000, description: 省略时使用部署参数 MCP_DEFAULT_TIMEOUT_MS，默认 10000。}
+        side_effects: {type: boolean}
+        input_schema: {type: object, required: [type], properties: {type: {const: object}}}
+        output_schema:
+          type: [object, 'null']
+          description: 可选的成功结果对象声明，properties 中每个字段可提供 description，required 列出必须返回的键。工具执行状态由 MCP 的 result.isError 表示。
+          required: [type]
+          properties: {type: {const: object}}
+        source_key: {type: [string, 'null'], pattern: '^[A-Za-z0-9_-]{1,64}$'}
+        target: {type: object, description: 由适配器核对允许的处理函数、HTTP 映射、上游原名或只读查询}
+      allOf:
+        - if: {properties: {kind: {const: local}}}
+          then:
+            properties:
+              source_key: {type: 'null'}
+              target:
+                type: object
+                additionalProperties: false
+                required: [handler]
+                properties:
+                  handler: {type: string, minLength: 1, example: math.calculate}
+          else: {required: [source_key], properties: {source_key: {type: string}}}
+        - if: {properties: {kind: {const: mcp}}}
+          then:
+            properties:
+              target:
+                type: object
+                additionalProperties: false
+                required: [remote_name]
+                properties:
+                  remote_name: {type: string, minLength: 1, maxLength: 128, pattern: '^\S+$'}
+        - if: {properties: {kind: {const: http}}}
+          then:
+            properties:
+              target:
+                type: object
+                additionalProperties: false
+                required: [method, path]
+                properties:
+                  method: {type: string, enum: [GET, POST, PUT, PATCH, DELETE]}
+                  path:
+                    type: string
+                    maxLength: 2048
+                    pattern: '^/(?!/)[A-Za-z0-9_./{}~-]*$'
+                    description: 路径占位符须与 path_params 的键一致。禁止连续斜杠以及单点、双点路径段。
+                  path_params: {$ref: '#/components/schemas/HttpFieldMap'}
+                  query: {$ref: '#/components/schemas/HttpFieldMap'}
+                  headers: {$ref: '#/components/schemas/HttpHeaders'}
+                  body:
+                    $ref: '#/components/schemas/HttpFieldMap'
+                    description: POST、PUT 或 PATCH 的 JSON 字段到业务参数名映射
+                  body_required:
+                    type: boolean
+                    default: true
+                    description: |
+                      仅在有非空 body 映射时可设置。手工配置默认发送 JSON 对象。为 false 且未提供任一映射参数时，省略正文与 JSON 内容类型。
+                      OpenAPI 导入按 requestBody.required 生成，文档未指定时为 false。
+                  required_body_fields:
+                    type: array
+                    uniqueItems: true
+                    default: []
+                    items: {$ref: '#/components/schemas/HttpField'}
+                    description: 仅在有非空 body 映射时可设置。元素须为 body 中的上游字段名。发送正文时必须提供这些字段所映射的业务参数。
+                  response_fields: {type: array, minItems: 1, items: {$ref: '#/components/schemas/HttpField'}}
+                  empty_response_statuses:
+                    description: 仅列出的成功状态码允许零字节响应并返回空对象。空数组表示必须返回 JSON，2XX 表示全部成功状态码。非空正文仍须能解析为 JSON。
+                    default: [204]
+                    oneOf:
+                      - type: array
+                        uniqueItems: true
+                        maxItems: 100
+                        items: {type: integer, minimum: 200, maximum: 299}
+                      - {type: string, const: '2XX'}
+                allOf:
+                  - if: {properties: {method: {enum: [GET, DELETE]}}}
+                    then: {properties: {body: {maxProperties: 0}}}
+                  - if: {anyOf: [{required: [body_required]}, {required: [required_body_fields]}]}
+                    then: {required: [body], properties: {body: {minProperties: 1}}}
+        - if: {properties: {kind: {const: database}}}
+          then:
+            properties:
+              side_effects: {const: false}
+              input_schema:
+                type: object
+                description: |
+                  properties 的全部键和 required 的全部元素均须与 target.params 中的业务参数名一致。无过滤列时允许省略或使用空集合。
+                  每个参数须显式声明单一类型。布尔列使用 boolean，整数列使用 integer，其余支持的列使用 string。
+                  numeric 使用精确十进制字符串，如 "1234567890.123456789" 或 "1e-400"。调用时拒绝浮点数，按输入声明与当前列类型校验。
+                  旧的 number 等不兼容声明仍可读取和停用，需修正后完整保存。
+                properties:
+                  properties:
+                    type: object
+                    maxProperties: 16
+                    propertyNames: {$ref: '#/components/schemas/Key'}
+                  required:
+                    type: array
+                    maxItems: 16
+                    uniqueItems: true
+                    items: {$ref: '#/components/schemas/Key'}
+              target: {$ref: '#/components/schemas/DatabaseTarget'}
+    HttpField: {type: string, pattern: '^[A-Za-z0-9_.-]{1,128}$'}
+    HttpFieldMap:
+      type: object
+      propertyNames: {$ref: '#/components/schemas/HttpField'}
+      additionalProperties: {$ref: '#/components/schemas/HttpField'}
+    HttpHeaders:
+      type: object
+      description: |
+        上游业务请求头名映射到输入参数名。允许 X- 前缀的业务头、Accept-Language、Content-Language 和 Idempotency-Key。
+        名称按大小写不敏感去重。适配器拒绝凭据、转发、代理、请求改写、会话、签名、MCP 等保留用途。
+        值来自字符串、数字或布尔参数，编码后须为无首尾空格的 1–4096 个可见 ASCII 字符。
+        缺少对应输入时不发送该头。名称和值计入 MCP_MAX_OUTBOUND_BYTES。上游身份凭据仅由部署方提供。
+      minProperties: 1
+      maxProperties: 32
+      propertyNames:
+        type: string
+        maxLength: 128
+        pattern: '^([Xx]-[A-Za-z0-9]+(-[A-Za-z0-9]+)*|([Aa][Cc][Cc][Ee][Pp][Tt]|[Cc][Oo][Nn][Tt][Ee][Nn][Tt])-[Ll][Aa][Nn][Gg][Uu][Aa][Gg][Ee]|[Ii][Dd][Ee][Mm][Pp][Oo][Tt][Ee][Nn][Cc][Yy]-[Kk][Ee][Yy])$'
+      additionalProperties: {$ref: '#/components/schemas/HttpField'}
+      example: {X-Locale: lang}
+    DatabaseIdentifier: {type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]{0,62}$'}
+    DatabaseRowLimit: {type: integer, minimum: 1, maximum: 1000}
+    DatabaseTarget:
+      description: |
+        执行经部署方批准的 PostgreSQL 参数化只读查询。禁止提交 SQL、表名、列清单、连接串或内部确认摘要。
+        预检和工具发现核对已保存的查询范围与当前部署配置，不探测业务库。实际列类型和读取权限在执行时核对。
+      type: object
+      additionalProperties: false
+      required: [query_id, params, max_rows]
+      properties:
+        query_id: {$ref: '#/components/schemas/Key'}
+        params:
+          type: object
+          maxProperties: 16
+          description: 按 getDatabaseCatalog 的 filters 逐一映射。键为过滤列，值为唯一的业务参数名，无过滤列时传空对象。
+          propertyNames: {$ref: '#/components/schemas/DatabaseIdentifier'}
+          additionalProperties: {$ref: '#/components/schemas/Key'}
+        max_rows:
+          $ref: '#/components/schemas/DatabaseRowLimit'
+          description: 不得超过部署者为此来源批准的上限。结果返回 columns、rows、row_count 和 truncated。
+      example: {query_id: inventory_by_sku, params: {sku: sku}, max_rows: 2}
+    DatabaseCatalog:
+      type: object
+      additionalProperties: false
+      required: [source_etag, max_rows, timeout_ms, queries]
+      properties:
+        source_etag:
+          $ref: '#/components/schemas/RowTag'
+          description: 覆盖来源记录和该来源全部获批查询。任一查询发生变化都会使旧草稿的来源条件失效。
+        max_rows: {$ref: '#/components/schemas/DatabaseRowLimit'}
+        timeout_ms: {type: integer, minimum: 1, maximum: 300000, description: 来源超时上限，调用还受工具自身超时约束。}
+        queries:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: {$ref: '#/components/schemas/DatabaseQuery'}
+    DatabaseQuery:
+      type: object
+      additionalProperties: false
+      required: [query_id, schema, table, columns, filters, available]
+      properties:
+        query_id: {$ref: '#/components/schemas/Key'}
+        schema: {$ref: '#/components/schemas/DatabaseIdentifier'}
+        table: {$ref: '#/components/schemas/DatabaseIdentifier'}
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, type, available]
+            properties:
+              name: {$ref: '#/components/schemas/DatabaseIdentifier'}
+              type: {type: [string, 'null'], description: 可读取且受支持的 PostgreSQL 类型名，不可用时为 null。}
+              available: {type: boolean}
+            if: {properties: {available: {const: true}}}
+            then:
+              properties:
+                type:
+                  enum: [boolean, smallint, integer, bigint, numeric, text, character, character varying, uuid, date,
+                         time with time zone, time without time zone, timestamp with time zone, timestamp without time zone]
+            else: {properties: {type: {type: 'null'}}}
+        filters:
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/DatabaseIdentifier'}
+          description: 只允许在获批列中选择的等值过滤列。
+        available: {type: boolean, description: 本次检查时全部声明列均可用。}
+    DatabaseQueryPolicy:
+      type: object
+      additionalProperties: false
+      description: 仅用于核对当前部署批准的查询。列为有序名称列表，不包含业务库实时元数据。max_rows 和 timeout_ms 为来源上限。
+      required: [query_id, schema, table, columns, filters, max_rows, timeout_ms]
+      properties:
+        query_id: {$ref: '#/components/schemas/Key'}
+        schema: {$ref: '#/components/schemas/DatabaseIdentifier'}
+        table: {$ref: '#/components/schemas/DatabaseIdentifier'}
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 64
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/DatabaseIdentifier'}
+        filters: {$ref: '#/components/schemas/DatabaseQuery/properties/filters'}
+        max_rows: {$ref: '#/components/schemas/DatabaseRowLimit'}
+        timeout_ms: {type: integer, minimum: 1, maximum: 300000}
+    QueryPolicyChanged:
+      type: boolean
+      const: true
+      description: |
+        仅在数据库工具缺少发布确认、此查询的范围或限制变化、查询撤销时返回 true。即使 enabled 为 true，工具也不会参与发现和调用。
+        查询仍获批准时可核对 database_query 后完整保存。恢复原批准配置可重新匹配此前的发布确认。单独停用须使用当前工具和来源条件。
+    PublicTool:
+      type: object
+      description: 第四期规划。客户端管理员只可读取己方有效工具的公开字段。
+      additionalProperties: false
+      required: [group_name, description, side_effects, input_schema]
+      properties:
+        group_name: {$ref: '#/components/schemas/Key'}
+        description: {type: string}
+        side_effects: {type: boolean}
+        input_schema: {type: object}
+        output_schema: {type: object}
+    ToolRecord:
+      type: object
+      required: [name, config]
+      properties:
+        name: {$ref: '#/components/schemas/BusinessName'}
+        config: {$ref: '#/components/schemas/StoredToolConfig'}
+    ToolDetail:
+      type: object
+      properties:
+        source_etag:
+          $ref: '#/components/schemas/RowTag'
+          description: 与工具同次读取的来源条件，保留双引号原样用作 If-Source-Match。
+        source_endpoint_ref:
+          $ref: '#/components/schemas/EndpointRef'
+          description: 当前来源的端点环境变量引用。仅返回引用名。
+        database_query: {$ref: '#/components/schemas/DatabaseQueryPolicy'}
+        policy_changed: {$ref: '#/components/schemas/QueryPolicyChanged'}
+      allOf:
+        - {$ref: '#/components/schemas/ToolRecord'}
+        - if: {properties: {config: {properties: {kind: {const: local}}}}}
+          then: {properties: {source_etag: false, source_endpoint_ref: false}}
+          else:
+            required: [source_etag]
+            oneOf:
+              - required: [source_endpoint_ref]
+              - required: [server_id]
+                properties: {config: {properties: {kind: {const: mcp}}}}
+        - {$ref: '#/components/schemas/ManagedBinding'}
+        - if: {properties: {config: {properties: {kind: {const: database}}}}}
+          then: {anyOf: [{required: [database_query]}, {required: [policy_changed]}]}
+          else: {properties: {database_query: false, policy_changed: false}}
+    ToolSummary:
+      type: object
+      required: [id, name, group_name, kind, enabled, description, etag, side_effects]
+      properties:
+        id: {type: string, format: uuid}
+        side_effects: {type: boolean}
+        name: {$ref: '#/components/schemas/BusinessName'}
+        group_name: {$ref: '#/components/schemas/Key'}
+        kind: {type: string, enum: [local, http, mcp, database]}
+        etag: {$ref: '#/components/schemas/RowTag'}
+        source_etag: {$ref: '#/components/schemas/RowTag'}
+        policy_changed: {$ref: '#/components/schemas/QueryPolicyChanged'}
+        enabled: {type: boolean, description: 工具自身开关，实际可见性同时受分组和访问策略控制。}
+        description: {type: string}
+      allOf:
+        - {$ref: '#/components/schemas/ManagedBinding'}
+        - if: {properties: {kind: {const: local}}}
+          then: {properties: {source_etag: false}}
+          else: {required: [source_etag]}
+        - if: {required: [policy_changed]}
+          then: {properties: {kind: {const: database}}}
+    GroupList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        total: {type: integer, minimum: 0, description: 仅 include_total=true 时返回当前筛选条件下的全部记录数}
+        items: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/GroupRecord'}}
+        next_cursor: {type: [string, 'null']}
+    SourceList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        total: {type: integer, minimum: 0, description: 仅 include_total=true 时返回当前筛选条件下的全部记录数}
+        items:
+          type: array
+          maxItems: 200
+          items:
+            oneOf:
+              - {$ref: '#/components/schemas/ManagedSource'}
+              - allOf:
+                  - {$ref: '#/components/schemas/SourceRecord'}
+                  - type: object
+                    required: [etag]
+                    properties:
+                      etag: {$ref: '#/components/schemas/RowTag'}
+                      affected_tools: false
+                      impact_token: false
+        next_cursor: {type: [string, 'null']}
+    ToolList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        total: {type: integer, minimum: 0, description: 仅 include_total=true 时返回当前筛选条件下的全部记录数}
+        items: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/ToolSummary'}}
+        next_cursor: {type: [string, 'null']}
+    Issue:
+      type: object
+      required: [path, code, message]
+      properties:
+        path: {type: string, description: 对应配置项的 JSON Pointer}
+        code: {type: string}
+        message: {type: string}
+    Names:
+      type: array
+      uniqueItems: true
+      items: {$ref: '#/components/schemas/Key'}
+    Preview:
+      type: object
+      description: 按请求筛选，每条配置均待人工确认。若本页没有匹配项但仍有下一页，则 next_cursor 非空。
+      required: [items, issues, next_cursor]
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required: [name, config, status]
+            properties:
+              name: {$ref: '#/components/schemas/BusinessName'}
+              config:
+                allOf:
+                  - {$ref: '#/components/schemas/ToolConfig'}
+                  - {required: [enabled], properties: {enabled: {const: false}}}
+              status: {type: string, enum: [new, existing, conflict]}
+        issues: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/Issue'}}
+        next_cursor: {type: [string, 'null']}
+    DiscoveryPreview:
+      allOf:
+        - {$ref: '#/components/schemas/Preview'}
+        - type: object
+          required: [source_etag]
+          properties:
+            source_etag:
+              $ref: '#/components/schemas/RowTag'
+              description: 预览所用来源的 ETag，解码后的字符串保留双引号，保存 MCP 工具时用于 If-Source-Match。
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  status:
+                    description: 公开名已存在且来源和上游名一致时为 existing。与其他映射或已扫描页中公开名重名时为 conflict。
+                  config:
+                    type: object
+                    required: [kind, side_effects]
+                    properties:
+                      kind: {const: mcp}
+                      side_effects: {const: true}
+    OpenAPIPreview:
+      allOf:
+        - {$ref: '#/components/schemas/Preview'}
+        - type: object
+          required: [source_etag]
+          properties:
+            source_etag:
+              $ref: '#/components/schemas/RowTag'
+              description: 本次预览的 HTTP 来源 ETag，确认后用于 If-Source-Match。
+            items:
+              type: array
+              items:
+                type: object
+                required: [method, path, changes]
+                properties:
+                  method: {$ref: '#/components/schemas/OpenAPIMethod'}
+                  path: {$ref: '#/components/schemas/OpenAPIPath'}
+                  config:
+                    type: object
+                    properties:
+                      kind: {const: http}
+                  status:
+                    description: 同名且 HTTP 来源、方法及路径均一致时为 existing，重名、已被其他映射占用或同名存量配置无法读取时为 conflict，不提供更新用的 etag。
+                  changes:
+                    type: array
+                    description: 与已登记配置的差异字段。target、input_schema 和 output_schema 细化一级。新建或冲突时为空数组。
+                    items: {type: string}
+                    example: [enabled, input_schema.required]
+                  etag:
+                    $ref: '#/components/schemas/RowTag'
+                    description: 仅 existing 时返回。确认修改后用于 If-Match。
+                  current_group: {$ref: '#/components/schemas/Key'}
+                  current_enabled: {type: boolean}
+                if: {properties: {status: {const: existing}}}
+                then: {required: [etag, current_group, current_enabled]}
+                else:
+                  properties:
+                    changes: {maxItems: 0}
+                    etag: false
+                    current_group: false
+                    current_enabled: false
+    OpenAPIMethod: {type: string, enum: [GET, POST, PUT, PATCH, DELETE]}
+    OpenAPIPath: {type: string, pattern: '^/', maxLength: 2048}
+    ImportRequest:
+      type: object
+      additionalProperties: false
+      required: [document, source_key]
+      oneOf:
+        - required: [group_name]
+        - required: [operations]
+      properties:
+        document:
+          description: |
+            内联 OpenAPI 3.0.x 或 3.1.x 对象，也可传入 JSON 或块式 YAML 原文字符串。禁止远程引用。
+            YAML 不接受别名、合并键或显式标签，节点最多 65536 个，映射键保留原文。文档嵌套深度最多 48。
+            每个操作仅支持同类型的直接组件引用，引用链最多 16 层，Schema 深度最多 24 层，展开后最多 512 个节点。
+          oneOf:
+            - type: object
+              required: [openapi, paths]
+              properties:
+                openapi: {type: string, pattern: '^3\.[01]\.[0-9]{1,6}$'}
+                paths: {type: object}
+            - type: string
+              minLength: 1
+        source_key: {$ref: '#/components/schemas/Key'}
+        group_name:
+          $ref: '#/components/schemas/Key'
+          description: 浏览全部操作时指定的默认组。优先使用 operationId 建议公开名，缺少时由方法和路径生成。
+        operations:
+          type: array
+          description: 仅转换选中的操作。同一 method 和 path 的组合只能出现一次。
+          minItems: 1
+          maxItems: 200
+          uniqueItems: true
+          items:
+            type: object
+            additionalProperties: false
+            required: [method, path, name, group_name]
+            properties:
+              method: {$ref: '#/components/schemas/OpenAPIMethod'}
+              path: {$ref: '#/components/schemas/OpenAPIPath'}
+              name: {$ref: '#/components/schemas/BusinessName'}
+              group_name: {$ref: '#/components/schemas/Key'}
+    Discovery:
+      type: object
+      additionalProperties: false
+      required: [group_name]
+      properties:
+        group_name: {$ref: '#/components/schemas/Key'}
+        prefix: {type: string, maxLength: 64, pattern: '^[A-Za-z0-9_-]*$', default: ''}
+        names:
+          type: [array, 'null']
+          minItems: 1
+          maxItems: 200
+          uniqueItems: true
+          items: {type: string, minLength: 1, maxLength: 128}
+          description: 只保留指定上游名，省略时按页浏览所有可选工具。
+        public_names:
+          type: object
+          maxProperties: 200
+          description: 显式指定上游名到公开名的映射，优先于 prefix。提供 names 时映射键必须在 names 范围内。
+          propertyNames: {type: string, minLength: 1, maxLength: 128}
+          additionalProperties: {$ref: '#/components/schemas/BusinessName'}
+          example: {lookup: shipping_lookup}
+    NewClient:
+      type: object
+      additionalProperties: false
+      required: [name, enabled]
+      properties:
+        name: {type: string, minLength: 1}
+        enabled: {type: boolean}
+    Client:
+      type: object
+      required: [client_id, name, enabled, grants_revision]
+      properties:
+        client_id: {$ref: '#/components/schemas/ID'}
+        name: {type: string}
+        enabled: {type: boolean}
+        grants_revision: {$ref: '#/components/schemas/PolicyCounter'}
+    RecordChange:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1}
+        enabled: {type: boolean}
+    NewPrincipal:
+      type: object
+      required: [client_id, role, name, enabled]
+      properties:
+        client_id: {$ref: '#/components/schemas/NullableID'}
+        role: {type: string, enum: [platform_admin, client_admin, caller]}
+        name: {type: string, minLength: 1}
+        enabled: {type: boolean}
+      if: {properties: {role: {const: platform_admin}}}
+      then: {properties: {client_id: {type: 'null'}}}
+      else: {properties: {client_id: {type: string}}}
+    Principal:
+      allOf:
+        - {$ref: '#/components/schemas/NewPrincipal'}
+        - type: object
+          required: [principal_id]
+          properties:
+            principal_id: {$ref: '#/components/schemas/ID'}
+    IssueRequest:
+      type: object
+      additionalProperties: false
+      required: [expires_at]
+      properties:
+        expires_at: {type: [string, 'null'], format: date-time}
+    Credential:
+      type: object
+      required: [credential_id, principal_id, expires_at, revoked_at]
+      properties:
+        credential_id: {$ref: '#/components/schemas/ID'}
+        principal_id: {$ref: '#/components/schemas/ID'}
+        expires_at: {type: [string, 'null'], format: date-time}
+        revoked_at: {type: [string, 'null'], format: date-time}
+    IssuedCredential:
+      allOf:
+        - {$ref: '#/components/schemas/Credential'}
+        - type: object
+          required: [token]
+          properties:
+            token: {type: string, readOnly: true, description: 仅成功签发时返回一次}
+    Grants:
+      type: object
+      required: [tool_names, group_names]
+      additionalProperties: false
+      properties:
+        tool_names: {type: array, uniqueItems: true, items: {$ref: '#/components/schemas/ToolName'}}
+        group_names: {$ref: '#/components/schemas/Names'}
+    Binding:
+      type: object
+      required: [enabled, endpoint_ref, secret_ref]
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean}
+        endpoint_ref: {$ref: '#/components/schemas/EndpointRef'}
+        secret_ref: {$ref: '#/components/schemas/SecretRef'}
+    DebugInput:
+      type: object
+      additionalProperties: false
+      required: [client_id, name, arguments]
+      properties:
+        client_id: {$ref: '#/components/schemas/ID'}
+        name: {$ref: '#/components/schemas/ToolName'}
+        arguments: {type: object, description: 校验外层为对象。业务字段交给工具层校验。}
+        confirm_side_effects: {type: boolean, default: false}
+    DebugResult:
+      type: object
+      required: [request_id, duration_ms, outcome, result, error_code]
+      properties:
+        request_id: {$ref: '#/components/schemas/ID'}
+        duration_ms: {type: integer, minimum: 0}
+        outcome: {type: string, enum: [success, error, timeout]}
+        result: {description: 仅本次响应携带脱敏内容，执行失败或超时时为 null}
+        error_code: {type: [string, 'null']}
+    Call:
+      type: object
+      required: [request_id, client_id, principal_id, name, source_key, channel, outcome, duration_ms, error_code, started_at, finished_at]
+      properties:
+        request_id: {$ref: '#/components/schemas/ID'}
+        client_id: {$ref: '#/components/schemas/NullableID'}
+        principal_id: {$ref: '#/components/schemas/NullableID'}
+        name: {type: [string, 'null'], description: 实际请求的完整公开名。仅外层错误导致名称缺失或不合法的拒绝记录可为空。}
+        source_key: {type: [string, 'null']}
+        channel: {$ref: '#/components/schemas/Channel'}
+        outcome: {$ref: '#/components/schemas/Outcome'}
+        duration_ms: {type: integer, minimum: 0}
+        error_code: {type: [string, 'null']}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+    Audit:
+      type: object
+      required: [request_id, principal_id, client_id, action, resource, decision, reason_code, occurred_at]
+      properties:
+        request_id: {$ref: '#/components/schemas/ID'}
+        principal_id: {$ref: '#/components/schemas/NullableID'}
+        client_id: {$ref: '#/components/schemas/NullableID'}
+        action: {type: string}
+        resource: {type: string}
+        decision: {$ref: '#/components/schemas/Decision'}
+        reason_code: {type: string}
+        change_summary: {type: object, description: 已脱敏的变更摘要}
+        occurred_at: {type: string, format: date-time}
+    Count: {type: integer, minimum: 0}
+    Stats:
+      type: object
+      required: [total, executed, success, error, timeout, rejected, success_rate, p50_ms, p95_ms]
+      properties:
+        total: {$ref: '#/components/schemas/Count'}
+        executed: {$ref: '#/components/schemas/Count'}
+        success: {$ref: '#/components/schemas/Count'}
+        error: {$ref: '#/components/schemas/Count'}
+        timeout: {$ref: '#/components/schemas/Count'}
+        rejected: {$ref: '#/components/schemas/Count'}
+        success_rate: {type: [number, 'null'], minimum: 0, maximum: 1}
+        p50_ms: {type: [number, 'null'], minimum: 0}
+        p95_ms: {type: [number, 'null'], minimum: 0}
+      example: {total: 12, executed: 10, success: 8, error: 1, timeout: 1, rejected: 2, success_rate: 0.8, p50_ms: 40, p95_ms: 2250}
+    ClientList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Client'}}
+        next_cursor: {type: [string, 'null']}
+    PrincipalList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Principal'}}
+        next_cursor: {type: [string, 'null']}
+    CredentialList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Credential'}}
+        next_cursor: {type: [string, 'null']}
+    AuditList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Audit'}}
+        next_cursor: {type: [string, 'null']}
+    CallList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Call'}}
+        next_cursor: {type: [string, 'null']}

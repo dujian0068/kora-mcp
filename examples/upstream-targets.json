@@ -1,0 +1,6 @@
+[
+  {"host":"mcp.futunn.com","port":443,"cidrs":["0.0.0.0/0","::/0"]},
+  {"host":"webapi.futunn.com","port":443,"cidrs":["0.0.0.0/0","::/0"]},
+  {"host":"api.tushare.pro","port":443,"cidrs":["0.0.0.0/0","::/0"]},
+  {"host":"tushare.pro","port":443,"cidrs":["0.0.0.0/0","::/0"]}
+]

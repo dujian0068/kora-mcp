@@ -1,0 +1,123 @@
+openapi: 3.1.0
+info:
+  title: kora-mcp 工具批查接口
+  version: 1.4.3
+  description: 使用网关工具 UUID 批查当前定义。配置 MCP_TOKEN 后必须携带对应的 Bearer 令牌。批查不执行工具。写入项也可返回 valid=true 和 sideEffects=true。MCP 调用按公开名读取当前路由并核对只读属性，无需提交工具 UUID。
+servers:
+  - url: /agent/v1
+security:
+  - clientToken: []
+  - {}
+paths:
+  /tools/resolve:
+    post:
+      operationId: resolveServiceTools
+      summary: 按网关工具 ID 批量查询当前定义和可用性
+      description: 逐项返回，顺序与请求一致。不修改注册表，不探测上游。单项不可用时仍返回 HTTP 200。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResolveRequest'}
+      responses:
+        '401': {description: 客户端令牌缺失、错误或重复}
+        '200':
+          description: 核对返回数量、顺序、ID 和每项状态。结果只代表校验时刻。
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResolveResult'}
+        '400': {$ref: '#/components/responses/Failure'}
+        '413': {$ref: '#/components/responses/Failure'}
+        '503': {$ref: '#/components/responses/Failure'}
+        default: {$ref: '#/components/responses/Failure'}
+components:
+  securitySchemes:
+    clientToken:
+      type: http
+      scheme: bearer
+      description: 由部署方通过 MCP_TOKEN 配置。只在未配置客户端令牌的回环监听上允许匿名访问。
+  headers:
+    NoStore:
+      required: true
+      schema: {type: string, const: no-store}
+  responses:
+    Failure:
+      description: 无法完成查询。不得将故障解释为服务目录为空。
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [code, message, request_id]
+            properties:
+              code: {type: string, minLength: 1}
+              message: {type: string, minLength: 1}
+              request_id: {type: string, minLength: 1}
+  schemas:
+    Name: {type: string, pattern: '^[A-Za-z0-9_-]{1,64}$'}
+    ToolId:
+      type: string
+      format: uuid
+      description: 网关分配的 kora_mcp.tool.id，更新或启停时保持不变。
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    Metadata:
+      type: object
+      required: [id, name, description, group, sideEffects]
+      properties:
+        id: {$ref: '#/components/schemas/ToolId'}
+        name:
+          allOf:
+            - {$ref: '#/components/schemas/Name'}
+            - not: {const: server_status}
+        description: {type: string, minLength: 1, maxLength: 8192}
+        group: {$ref: '#/components/schemas/Name'}
+        sideEffects: {type: boolean}
+        contractDigest: {type: string, pattern: '^[0-9a-f]{64}$', description: 管理端可选的定义摘要，不参与绑定、查找或调用。}
+    ResolveRequest:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids: {type: array, minItems: 1, maxItems: 50, uniqueItems: true, items: {$ref: '#/components/schemas/ToolId'}}
+    Definition:
+      type: object
+      allOf:
+        - {$ref: '#/components/schemas/Metadata'}
+      unevaluatedProperties: false
+      required: [valid, inputSchema]
+      properties:
+        valid: {const: true}
+        inputSchema: {type: object, required: [type], properties: {type: {const: object}}}
+        outputSchema: {type: object, required: [type], properties: {type: {const: object}}}
+    Unavailable:
+      type: object
+      additionalProperties: false
+      required: [id, valid, code]
+      properties:
+        id: {$ref: '#/components/schemas/ToolId'}
+        valid: {const: false}
+        code: {const: TOOL_UNAVAILABLE}
+    ResolveResult:
+      type: object
+      additionalProperties: false
+      required: [items, all_valid]
+      properties:
+        all_valid: {type: boolean}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            oneOf:
+              - {$ref: '#/components/schemas/Definition'}
+              - {$ref: '#/components/schemas/Unavailable'}
+      if:
+        properties: {all_valid: {const: true}}
+      then:
+        properties:
+          items: {items: {$ref: '#/components/schemas/Definition'}}
+      else:
+        properties:
+          items: {contains: {$ref: '#/components/schemas/Unavailable'}}

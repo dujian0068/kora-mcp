@@ -1,0 +1,72 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "订单服务示例", "version": "1.0.0"},
+  "paths": {
+    "/orders/{order_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/OrderID"}
+      ],
+      "get": {
+        "operationId": "query_order",
+        "summary": "按订单号查询订单状态",
+        "parameters": [
+          {"in": "query", "name": "lang", "schema": {"type": "string"}},
+          {"in": "header", "name": "X-Locale", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/Order"}
+        }
+      }
+    },
+    "/orders": {
+      "post": {
+        "operationId": "create_order",
+        "summary": "创建订单（仅演示映射，示例服务未提供写接口）",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["sku", "quantity"],
+                "properties": {
+                  "sku": {"type": "string"},
+                  "quantity": {"type": "integer", "minimum": 1}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {"$ref": "#/components/responses/Order"}
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "OrderID": {
+        "name": "order_id",
+        "in": "path",
+        "required": true,
+        "schema": {"type": "string", "minLength": 1}
+      }
+    },
+    "responses": {
+      "Order": {
+        "description": "订单状态",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Order"}}}
+      }
+    },
+    "schemas": {
+      "Order": {
+        "type": "object",
+        "properties": {
+          "order_id": {"type": "string"},
+          "status": {"type": "string"}
+        },
+        "required": ["order_id", "status"]
+      }
+    }
+  }
+}

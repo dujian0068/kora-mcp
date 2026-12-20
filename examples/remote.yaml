@@ -1,0 +1,32 @@
+# For examples/upstream.py. Enable the individual tools after checking the endpoints.
+groups:
+  orders:
+    enabled: true
+sources:
+  orders_api:
+    kind: http
+    endpoint_ref: env:ORDERS_URL
+    secret_ref: null
+    options: {binding_mode: shared}
+tools:
+  query_order:
+    kind: http
+    group_name: orders
+    source_key: orders_api
+    enabled: false
+    description: 按订单号查询订单状态
+    timeout_ms: 3000
+    side_effects: false
+    input_schema:
+      type: object
+      required: [order_id]
+      properties:
+        order_id: {type: string}
+        lang: {type: string}
+    target:
+      method: GET
+      path: /orders/{order_id}
+      path_params: {order_id: order_id}
+      query: {lang: lang}
+      headers: {X-Locale: lang}
+      response_fields: [order_id, status]

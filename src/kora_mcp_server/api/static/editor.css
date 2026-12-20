@@ -1,0 +1,103 @@
+/* The header and save actions stay visible while a long definition scrolls. */
+#editor { width: min(790px, 95vw); overflow: hidden; box-shadow: 0 24px 90px #112b3940 }
+#editor[data-resource=groups] { width: min(520px, 94vw) }
+#editor[data-resource=sources] { width: min(650px, 94vw) }
+#editor form { display: flex; flex-direction: column; max-height: 91dvh; padding: 0 }
+.edit-heading, .section-title, #edit-modes, .control-line, .tool-flags {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.edit-heading, .section-title { justify-content: space-between }
+.edit-heading, #editor footer { flex: none; padding: 16px 25px; border-bottom: 1px solid var(--line) }
+#editor footer { border: 0; border-top: 1px solid var(--line); margin: 0; background: #fbfcfd }
+#editor footer .primary { padding-inline: 20px }
+#editor .error { flex: none; margin: 8px 25px; max-height: 14dvh; overflow: auto }
+#edit-modes { padding: 3px; gap: 0; background: #f0f3f6; border-radius: 9px }
+#edit-modes button { font-size: 13px; border: 0; padding: 5px 13px; background: transparent; color: var(--muted); border-radius: 6px }
+#edit-modes [aria-pressed=true] { background: white; color: var(--accent); box-shadow: 0 1px 4px #132e421c }
+#edit-body { padding: 17px 25px 24px; overflow: auto; overscroll-behavior: contain }
+#edit-body p { font-size: 13px }
+#edit-body #impact { margin-top: 12px }
+#edit-body .code { min-height: 34dvh; height: 44dvh; font-size: 13px }
+#edit-body :is(input, select, textarea)[aria-invalid] { border-color: #c54432; background: #fffaf9 }
+#edit-body [aria-invalid=true]:not(input,textarea,select) { outline: 1px solid #c54432 }
+#edit-body label { margin: 0 }
+#edit-body label:is(.check), #edit-body #configuration { margin-top: 14px }
+#edit-body label.check { display: inline-flex; gap: 7px; margin-right: 17px; cursor: pointer; font-weight: 500 }
+.identity, .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 0 18px }
+.identity, .edit-field { margin-top: 14px }
+#editor[data-resource=groups] .identity { display: block }
+#edit-body label, .edit-field { min-width: 0 }
+.control-line { gap: 7px; margin-top: 6px }
+.control-line > :is(input, select, textarea) { width: 100%; flex: 1 }
+.control-line > textarea { line-height: 1.5; min-height: 62px; resize: vertical }
+.control-line code { padding: 7px 10px; border-radius: 7px; background: #edf1f5; color: var(--muted) }
+.choose, .add-row { color: var(--accent); border-color: #b8d8ce; background: #f8fdfa; font-size: 13px; min-height: 38px }
+.choose:hover, .add-row:hover { background: var(--tint); border-color: #8cbeb3 }
+.tool-flags { flex-wrap: wrap; row-gap: 0 }
+.tool-flags small { margin-top: 14px; font-size: 12px }
+.edit-section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line) }
+.section-title h3 { font-size: 16px; font-weight: 650; margin: 0 }
+.section-title + p, .edit-field + p { margin-top: 6px }
+.add-row { min-height: 30px; padding: 4px 11px }
+.row-list { margin-top: 12px; font-size: 13px }
+.row-labels, .edit-row { display: grid; gap: 8px; grid-template-columns: var(--columns); align-items: center }
+.schema-rows { --columns: minmax(0,1.1fr) minmax(108px,.75fr) minmax(0,1.5fr) 38px 29px }
+.http-rows { --columns: minmax(100px,.75fr) repeat(2, minmax(0,1.4fr)) 38px 29px }
+.db-rows { --columns: repeat(2, minmax(0,1fr)) 29px }
+.row-labels { color: var(--muted); font-size: 12px; padding: 0 4px }
+.edit-row { margin-top: 6px }
+.edit-row :is(input, select, textarea) { width: 100%; padding: 6px 9px; font-size: 13px }
+.edit-row textarea { resize: vertical }
+.edit-row input[type=checkbox] { width: 16px; height: 16px; margin: 0; justify-self: center }
+.remove-row { border: 0; padding: 0; height: 30px; font-size: 20px; font-weight: 400; color: var(--muted) }
+.remove-row:hover { color: #a52a22; background: #fff0ed }
+.rows-empty { padding: 12px; text-align: center; border: 1px dashed #d6e0e6; border-radius: 8px; background: #fafcfd }
+.fixed-field, .fixed-head {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 42px minmax(0, 3.15fr);
+  gap: 12px; align-items: center; overflow-wrap: anywhere; font-size: 13px;
+}
+.fixed-head { margin-top: 12px; padding: 6px 0; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line) }
+.fixed-field { border-bottom: 1px solid #edf1f5; padding-block: 10px }
+.fixed-field code { font-weight: 550 }
+.fixed-field .tag { justify-self: start; white-space: normal }
+.field-description small { display: block; font-size: 12px }
+.field-description > span, .schema-note { white-space: pre-wrap; overflow-wrap: anywhere }
+.edit-section h4 { font-size: 13px; margin: 12px 0 4px }
+.field-description summary { color: var(--accent); cursor: pointer; margin-top: 3px }
+.field-description details p { margin-top: 5px }
+.field-description details code { color: var(--ink) }
+#picker { padding: 22px; width: min(520px, 94vw) }
+#choices { max-height: 54vh; overflow-y: auto; margin-top: 15px; overscroll-behavior: contain }
+.pick-item { display: grid; gap: 3px; justify-content: start; text-align: left; white-space: normal; overflow-wrap: anywhere;
+  width: 100%; padding: 11px 13px; margin-bottom: 7px; border-color: var(--line) }
+.pick-item span { color: var(--muted); font-weight: 400; font-size: 12px }
+.pick-item:hover { background: #f2fbf8; border-color: #8cbeb3 }
+#picker footer button:first-child { margin-right: auto }
+@media (max-width: 620px) {
+  .edit-heading, #editor footer { padding: 12px 15px }
+  #edit-title { font-size: 18px }
+  #edit-body { padding: 13px 15px 18px }
+  #edit-modes button { padding-inline: 8px }
+  #editor .error { margin-inline: 15px }
+  .identity, .field-grid { grid-template-columns: minmax(0,1fr) }
+  .identity { gap: 12px }
+  .row-labels { display: none }
+  .row-list:has(.edit-row)::before { display: block; font-size: 12px; color: var(--muted) }
+  .schema-rows:has(.edit-row)::before { content: "字段名 · 类型 · 必填 / 描述" }
+  .http-rows:has(.edit-row)::before { content: "位置 · 上游字段 · 必填 / 工具入参" }
+  .db-rows:has(.edit-row)::before { content: "筛选列 · 工具入参" }
+  .edit-row { --columns: minmax(0,1fr) minmax(0,1fr) 24px 24px; background: #f5f8fa; border-radius: 10px; padding: 10px }
+  .edit-row input:not([type=checkbox]), .edit-row select { font-size: 16px; padding: 6px }
+  .edit-row > :nth-child(3):not(button) { grid-column: 1/3; grid-row: 2 }
+  .edit-row input[type=checkbox] { grid-column: 3; grid-row: 1 }
+  .remove-row { grid-column: 4; grid-row: 1 }
+  .db-rows .edit-row { --columns: minmax(0,1fr) minmax(0,1fr) 0 24px }
+  [data-schema=output] .schema-rows:has(.edit-row)::before { content: "字段名 · 类型 · 必返 / 描述" }
+  .fixed-head { display: none }
+  .fixed-field { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px; gap: 5px 10px }
+  .field-description { grid-column: 1/-1 }
+  #picker { padding: 14px }
+  #picker footer { padding-inline: 0; gap: 4px }
+}
