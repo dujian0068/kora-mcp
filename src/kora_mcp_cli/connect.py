@@ -7,12 +7,13 @@ import re
 import sys
 import warnings
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 
 from kora_mcp.adapters.mcp import security
+from kora_mcp.adapters.mcp.headers import validated_headers
 from kora_mcp.adapters.mcp.profiles import PROFILES
 from kora_mcp.core import numbers
 from kora_mcp.core.errors import GatewayError
@@ -44,63 +45,67 @@ def failure(code):
 
 def add_command(commands):
     parser = commands.add_parser("connect", help="连接托管 MCP 服务，测试并发现工具")
-    parser.add_argument("provider", choices=(*PROFILES, "custom"), help="富途、Tushare 或自定义服务")
+    parser.add_argument("provider", choices=(*PROFILES, "custom"), help="富途或自定义服务")
     parser.add_argument("--name", help="服务器名称")
     parser.add_argument("--prefix", help="新工具建议名前缀")
     parser.add_argument("--endpoint", help="自定义 HTTPS 地址，不能包含凭据")
     parser.add_argument("--auth", choices=("oauth2", "query_token", "bearer", "api_key"))
     parser.add_argument("--scope", action="append", help="自定义服务的 OAuth 权限，可多次指定")
-    parser.add_argument("--stdin", action="store_true", help="从标准输入读取凭据或 Tushare 官方配置")
+    parser.add_argument("--with-headers", action="store_true", help="为自定义 MCP 添加请求头，值仅通过隐藏输入或标准输入提交")
+    parser.add_argument("--stdin", action="store_true", help="读取原始凭据，配合 --with-headers 时读取包含 secret 和 extra_headers 的 JSON 对象")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--replace", type=UUID, metavar="UUID", help="为已停用的同地址服务器更换连接")
     actions.add_argument("--resume", type=UUID, metavar="UUID", help="使用现有连接重新测试并发现")
 
 
-def tushare_token(raw):
-    """Accept only the exact official endpoint. A pasted URL never selects a destination."""
-    try:
-        if raw.startswith("{"):
-            config = numbers.loads(raw)
-            if not isinstance(config, dict) or set(config) != {"mcpServers"}:
-                raise ValueError
-            (server,) = config["mcpServers"].values()
-            if not isinstance(server, dict) or set(server) != {"url"} or not isinstance(server["url"], str):
-                raise ValueError
-            raw = server["url"]
-            if not raw.startswith("https://"):
-                raise ValueError
-        if "://" in raw:
-            base, _, query = raw.partition("?")
-            if base != PROFILES["tushare"].endpoint or "#" in query or re.search(r"\s|%(?![0-9a-fA-F]{2})", query):
-                raise ValueError
-            ((key, raw),) = parse_qsl(query, strict_parsing=True, max_num_fields=1)
-            if key != "token":
-                raise ValueError
-        if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", raw):
-            raise ValueError
-        return raw
-    except (ValueError, AttributeError, RecursionError, TypeError):
-        raise GatewayError(400, "INVALID_CONFIG", "请输入 Tushare Token、官方完整 URL 或单个服务的配置 JSON。") from None
-
-
-def _secret(stdin, tushare):
+def _read_credential(stdin, prompt):
     if stdin:
         raw = sys.stdin.read(65537)
     else:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             try:
-                raw = getpass.getpass("Tushare Token 或单行配置（输入隐藏） " if tushare else "上游凭据（输入隐藏） ")
+                raw = getpass.getpass(prompt + "（输入隐藏） ")
             except (getpass.GetPassWarning, EOFError):
                 raise GatewayError(400, "CREDENTIAL_REQUIRED", "请在终端输入凭据或使用 --stdin。") from None
     if len(raw) > 65536:
         raise failure("BODY_TOO_LARGE")
-    value = raw.strip()
-    if tushare:
-        value = tushare_token(value)
-    if not re.fullmatch(r"[!-~]{1,4096}", value):
+    return raw.strip()
+
+
+def _secret(stdin):
+    return _validate_secret(_read_credential(stdin, "上游凭据"))
+
+
+def _validate_secret(value):
+    if (not isinstance(value, str) or not re.fullmatch(r"[!-~]{1,4096}", value)
+            or "://" in value or value.startswith(("{", "["))):
         raise failure("INVALID_CONFIG")
     return value
+
+
+def _with_headers(auth, stdin):
+    try:
+        if stdin:
+            data = numbers.loads(_read_credential(True, ""))
+            if not isinstance(data, dict) or set(data) != {"secret", "extra_headers"}:
+                raise ValueError
+            _validate_secret(data["secret"])
+        else:
+            data = {} if auth == "oauth2" else {"secret": _secret(False)}
+            headers = {}
+            while len(headers) < 16:
+                key = input("附加请求头 Key（留空结束） ").strip()
+                if not key:
+                    break
+                if key in headers:
+                    raise ValueError
+                headers[key] = _read_credential(False, "Value")
+            data["extra_headers"] = headers
+        validated_headers(data["extra_headers"], auth)
+        return data
+    except (ValueError, EOFError, RecursionError):
+        raise GatewayError(400, "INVALID_CONFIG", "请检查主凭据和附加请求头，不能重复或覆盖协议字段。") from None
 
 
 def _admin():
@@ -144,16 +149,18 @@ class Admin:
 async def onboard(args, api):
     profile = PROFILES.get(args.provider)
     if profile:
-        if args.endpoint or args.scope or (args.auth and not (args.provider == "tushare" and args.auth == "oauth2")
-                                           and args.auth != profile.auth_type):
+        if args.endpoint or args.scope or (args.auth and args.auth != profile.auth_type):
             raise GatewayError(400, "INVALID_CONFIG", "预设服务固定地址和权限。其他配置请使用 custom。")
-        endpoint, auth, scopes = profile.endpoint, args.auth or profile.auth_type, list(profile.scopes)
+        endpoint, auth, scopes = profile.endpoint, profile.auth_type, list(profile.scopes)
         origin, name = profile.oauth_origin, args.name or profile.name
     else:
         if not args.endpoint or not args.auth or not args.name:
             raise GatewayError(400, "INVALID_CONFIG", "自定义服务需指定 --endpoint、--auth 和 --name。")
         endpoint, auth, scopes = security.canonical(args.endpoint), args.auth, args.scope
         origin, name = "https://" + urlsplit(endpoint).netloc, args.name
+    with_headers = getattr(args, "with_headers", False)
+    if with_headers and (profile or args.resume):
+        raise failure("INVALID_CONFIG")
     if (args.stdin and (auth == "oauth2" or args.resume)) or (auth != "oauth2" and args.scope):
         raise failure("INVALID_CONFIG")
     if args.resume or args.replace:
@@ -166,9 +173,12 @@ async def onboard(args, api):
         if auth == "oauth2":
             if not scopes:
                 raise GatewayError(400, "INVALID_CONFIG", "请用 --scope 明确申请的权限范围。")
-            proof = await authorize(api, endpoint, scopes, origin)
+            options = _with_headers(auth, False) if with_headers else {}
+            proof = await authorize(api, endpoint, scopes, origin, **options)
+        elif with_headers:
+            proof = _with_headers(auth, args.stdin)
         else:
-            proof = {"secret": _secret(args.stdin, args.provider == "tushare")}
+            proof = {"secret": _secret(args.stdin)}
         if args.replace:
             headers = {"If-Match": server["etag"]}
             preview = await api("POST", path + "/impact", {"action": "connection", **target}, headers)

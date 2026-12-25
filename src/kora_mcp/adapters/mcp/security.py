@@ -18,9 +18,13 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from kora_mcp.adapters import diagnostics
+from kora_mcp.adapters.mcp.headers import validated_headers
 from kora_mcp.core import numbers
 from kora_mcp.core.errors import GatewayError
 
+# A NUL prefix distinguishes structured static credentials from all visible-ASCII keys.
+_BUNDLE = "\x00"
+BEARER_PATTERN = r"[A-Za-z0-9._~+/-]+=*"
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _IPV6_UNICAST = ipaddress.ip_network("2000::/3")
 _PRIVATE_RANGES = tuple(map(ipaddress.ip_network, (
@@ -39,7 +43,8 @@ def denied():
 
 def sensitive_values(credential):
     if isinstance(credential, dict):
-        values = (credential.get("access_token"), credential.get("refresh_token"))
+        values = (credential.get("access_token"), credential.get("refresh_token"),
+                  *credential.get("extra_headers", {}).values())
     else:
         values = (credential,)
     return tuple(dict.fromkeys(part for value in values if value for part in (value, quote(value, safe=""))))
@@ -72,6 +77,10 @@ def encrypt(server, value, key_id=None):
     if isinstance(value, dict):
         numbers.require_exact(value)
         value = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+        if server["auth_type"] in ("bearer", "api_key", "query_token"):
+            value = _BUNDLE + value
+        if len(value) > 32768:
+            raise GatewayError(422, "INVALID_CONFIG", "上游凭据过长。")
     nonce = secrets.token_bytes(12)
     return key_id, nonce, AESGCM(key_for(key_id)).encrypt(nonce, value.encode("ascii"), _aad(server))
 
@@ -87,15 +96,22 @@ def decrypt(server):
 
 def credential(server):
     value = decrypt(server)
-    if server["auth_type"] != "oauth2":
+    static = server["auth_type"] != "oauth2"
+    if static and not value.startswith(_BUNDLE):
         return value
     try:
-        tokens = numbers.loads(value)
-        if isinstance(tokens, dict) and isinstance(tokens.get("access_token"), str) and tokens["access_token"]:
-            return tokens
-    except (ValueError, RecursionError):
-        pass
-    raise key_error()
+        tokens = numbers.loads(value[1:] if static else value)
+        if not isinstance(tokens, dict) or not isinstance(tokens.get("access_token"), str) or not tokens["access_token"]:
+            raise ValueError
+        if static:
+            pattern = BEARER_PATTERN if server["auth_type"] == "bearer" else r"[!-~]+"
+            if set(tokens) != {"access_token", "extra_headers"} or not re.fullmatch(pattern, tokens["access_token"]):
+                raise ValueError
+        if "extra_headers" in tokens:
+            validated_headers(tokens["extra_headers"], server["auth_type"])
+        return tokens
+    except (ValueError, RecursionError, TypeError):
+        raise key_error() from None
 
 
 def _host_name(value):

@@ -53,7 +53,7 @@ async function consolePage(t, dispatch) {
     const file = url.pathname.slice("/admin/".length) || "index.html";
     if (!["admin.js", "config-json.js", "admin-ui.js", "tool-filters.js", "openapi.js", "catalog.js", "mcp-refresh.js",
       "config-form.js", "tool-test.js", "test-arguments.js", "tool-test.css", "form-fields.js", "form-rows.js", "editor.css",
-      "servers.js", "server-connect.js", "server-catalog.js", "server-ui.js", "servers.css", "oauth-callback.js",
+      "servers.js", "server-connect.js", "server-headers.js", "server-catalog.js", "server-ui.js", "servers.css", "oauth-callback.js",
       "failures.js", "admin.css", "favicon.svg", "index.html"].includes(file)) return route.abort();
     const path = join(__dirname, "../../../src/kora_mcp_server/api/static", file);
     return route.fulfill({ path });

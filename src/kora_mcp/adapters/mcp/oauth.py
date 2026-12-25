@@ -123,13 +123,17 @@ async def _first(urls, origin):
     raise invalid()
 
 
-async def discover(endpoint, scopes):
+async def discover(endpoint, scopes, *, extra_headers=None):
     """Follow the resource challenge and bind the issuer to the approved MCP service."""
     issuer_origin, auth_origin = _origins(endpoint)
-    challenge = await _request("POST", endpoint, challenge=True, headers={"Accept": "application/json, text/event-stream"},
+    # Extra credentials belong solely to the MCP URL, never the OAuth endpoints.
+    headers = {"Accept": "application/json, text/event-stream", **(extra_headers or {})}
+    challenge = await _request("POST", endpoint, challenge=True, headers=headers,
                                json={"jsonrpc": "2.0", "method": "initialize", "id": 1, "params": {
                                    "protocolVersion": LATEST_PROTOCOL_VERSION, "capabilities": {},
                                    "clientInfo": {"name": "kora-mcp", "version": "1"}}})
+    if extra_headers and challenge:
+        security.check_public_fields({"extra_headers": extra_headers}, str(challenge))
     resource_data = await _first(build_protected_resource_metadata_discovery_urls(challenge, endpoint),
                                  _origin(endpoint))
     resource = _checked(resource_data.get("resource"), _origin(endpoint))
@@ -160,12 +164,14 @@ def _visible(value, limit):
     return isinstance(value, str) and 0 < len(value) <= limit and re.fullmatch(r"[!-~]+", value)
 
 
-async def begin(endpoint, redirect_uri, scopes):
+async def begin(endpoint, redirect_uri, scopes, *, extra_headers=None):
     check_redirect(redirect_uri)
     if not scopes or len(scopes) > 16 or len(set(scopes)) != len(scopes) or not all(SCOPE.fullmatch(s) for s in scopes):
         raise invalid()
     async with asyncio.timeout(45):
-        urls = await discover(endpoint, scopes)
+        urls = await discover(endpoint, scopes, extra_headers=extra_headers)
+        if extra_headers:
+            security.check_public_fields({"extra_headers": extra_headers}, *urls.values())
         registration = await _request("POST", urls["registration_endpoint"], json={
             "client_name": "kora-mcp", "redirect_uris": [redirect_uri], "response_types": ["code"],
             "grant_types": ["authorization_code", "refresh_token"], "token_endpoint_auth_method": "none",
@@ -184,6 +190,9 @@ async def begin(endpoint, redirect_uri, scopes):
     flow = dict(issuer=urls["issuer"], token_endpoint=urls["token_endpoint"], resource=urls["resource"],
                 client_id=client_id, redirect_uri=redirect_uri, state=state, verifier=pkce.code_verifier,
                 scopes=scopes)
+    if extra_headers:
+        security.check_public_fields({"extra_headers": extra_headers}, url, client_id)
+        flow["extra_headers"] = extra_headers
     return url, flow
 
 
@@ -251,6 +260,9 @@ async def tokens(endpoint, context, *, code=None):
     bundle = {key: context[key] for key in ("client_id", "issuer", "resource", "token_endpoint")}
     bundle.update(access_token=token, refresh_token=refresh, scopes=scopes,
                   refresh_at=started + ttl - min(60, ttl // 5), expires_at=started + ttl)
+    if "extra_headers" in context:
+        bundle["extra_headers"] = context["extra_headers"]
+        security.check_public_fields(bundle, *bundle["extra_headers"])
     if len(numbers.dumps(bundle)) > 32768:
         raise invalid()
     security.check_public_fields(bundle, endpoint)

@@ -14,10 +14,6 @@ _NESTED = {"items", "additionalItems", "contains", "propertyNames", "not", "if",
 _ARRAYS = {"prefixItems", "allOf", "anyOf", "oneOf"}
 _LINK = re.compile(r"\[([^\[\]\n]+)\]\(\s*https?://[^\s)]+\s*\)", re.I)
 _URL = re.compile(r"https?://[^\s<>\[\]()，。；！？、]+", re.I)
-_TUSHARE_CREDIT = re.compile(
-    r"(?:本接口由\s*tushare\s*自行生产|数据由\s*tushare\s*社区自产)\s*[,，]?\s*"
-    r"|tushare\s*自主研发生产的", re.I,
-)
 
 
 def _normalize(value):
@@ -39,17 +35,14 @@ class Provider:
             raise ValueError
         label = _normalize(name or host)
         self.words = {host}
-        # Treat Exa as a whole word so ordinary search results such as "example" stay valid.
-        whole_word = (len(label) <= 2 and label.isascii()) or (host == "mcp.exa.ai" and label == "exa")
+        # Short ASCII labels match whole words so they do not flag ordinary substrings.
+        whole_word = len(label) <= 3 and label.isascii()
         self.short = label if whole_word else None
         if not self.short:
             self.words.add(label)
         if host == "mcp.futunn.com":
             self.words.update(("富途", "futunn", "futunn.com"))
-        elif host == "api.tushare.pro":
-            self.words.update(("tushare", "tushare.pro"))
         self.futu = host == "mcp.futunn.com"
-        self.tushare = host == "api.tushare.pro"
 
     def contains(self, value):
         if not value:
@@ -72,8 +65,6 @@ class Provider:
         # Preserve the business label of a Markdown link without its URL.
         text = _LINK.sub(r"\1", text)
         text = _URL.sub("", text)
-        if self.tushare:
-            text = _TUSHARE_CREDIT.sub("", text)
         for word in sorted(self.words, key=len, reverse=True):
             text = re.sub(re.escape(word), "", text, flags=re.I)
         if self.futu:

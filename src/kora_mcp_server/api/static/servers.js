@@ -72,6 +72,7 @@ export function setupServers({ api, readPage, main, showPage, testPublished }) {
     box.replaceChildren(top, element("code", s.endpoint),
       element("p", authLabels[s.auth_type] + " · " + (s.credential_configured ? "凭据已加密" : "缺少凭据") +
         " · 发现 " + s.discovered_count + " · 已发布 " + s.registered_count + " · 上次发现 " + displayTime(s.last_discovered_at)));
+    if (s.extra_header_names?.length) box.append(element("p", "附加请求头 · " + s.extra_header_names.join("、")));
     if (s.last_error_code || s.auth_blocked) box.append(element("p", s.auth_blocked
       ? "授权不可用。请停用服务器后重新授权或更新凭据，再启用并完成发现。"
       : explain(s.last_error_code), "problem-text"));

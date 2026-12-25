@@ -8,6 +8,7 @@ from pydantic import Field, TypeAdapter, ValidationError, field_validator
 from starlette.routing import Route
 
 from kora_mcp.adapters.mcp import oauth, security
+from kora_mcp.adapters.mcp.headers import validated_headers
 from kora_mcp.adapters.mcp.profiles import PROFILES
 from kora_mcp.core.config import Key, StrictModel
 from kora_mcp.core.errors import GatewayError
@@ -29,11 +30,17 @@ class Destination(StrictModel):
 class StaticConnection(Destination):
     auth_type: Literal["bearer", "api_key", "query_token"]
     secret: str = Field(min_length=1, max_length=4096, repr=False)
+    extra_headers: dict[str, str] = Field(default=None, repr=False)
+
+    @field_validator("extra_headers")
+    @classmethod
+    def check_headers(cls, value, info):
+        return validated_headers(value, info.data.get("auth_type"))
 
     @field_validator("secret")
     @classmethod
     def check_credential(cls, value, info):
-        pattern = r"[A-Za-z0-9._~+/-]+=*" if info.data.get("auth_type") == "bearer" else r"[!-~]+"
+        pattern = security.BEARER_PATTERN if info.data.get("auth_type") == "bearer" else r"[!-~]+"
         if not re.fullmatch(pattern, value):
             raise ValueError
         return value
@@ -43,6 +50,12 @@ class OAuthStart(StrictModel):
     endpoint: str
     redirect_uri: str = Field(max_length=2048)
     scopes: list[str] = Field(min_length=1, max_length=16)
+    extra_headers: dict[str, str] = Field(default=None, repr=False)
+
+    @field_validator("extra_headers")
+    @classmethod
+    def check_headers(cls, value):
+        return validated_headers(value, "oauth2")
 
 
 class OAuthConnection(Destination):
@@ -155,6 +168,8 @@ async def _input(request, model, *, partial=False):
     except ValidationError as exc:
         error = exc.errors(include_input=False)[0]
         problem = bad_request("请求字段不完整、类型错误或含不支持的参数。")
+        if "extra_headers" in error["loc"]:
+            problem = bad_request("附加请求头无效，请检查名称、值、重复项、保留字段及长度限制。")
         if model == Publication and error["loc"][:1] == ("items",) and len(error["loc"]) > 1:
             if error["loc"][-1] in ("item_etag", "tool_etag") and error["type"] == "missing":
                 problem = required()
@@ -229,9 +244,12 @@ async def oauth_start(request):
     _conditions(request)
     data = await _input(request, OAuthStart)
     security.key_for(os.getenv("MCP_UPSTREAM_KEY_ID"))
-    endpoint = await security.check_destination(data["endpoint"])
+    extra = data.get("extra_headers")
+    if extra:
+        security.check_public_fields({"extra_headers": extra}, *extra, data["redirect_uri"], *data["scopes"])
+    endpoint = await security.check_destination(data["endpoint"], {"extra_headers": extra} if extra else None)
     try:
-        url, flow = await oauth.begin(endpoint, data["redirect_uri"], data["scopes"])
+        url, flow = await oauth.begin(endpoint, data["redirect_uri"], data["scopes"], extra_headers=extra)
     except TimeoutError:
         raise GatewayError(503, "TIMEOUT", "上游授权服务超时。") from None
     result = await authorization.save_flow(request.app.state.store, endpoint, flow)
@@ -239,6 +257,10 @@ async def oauth_start(request):
 
 
 async def _connection(request, connection):
+    extra = connection.pop("extra_headers", None)
+    if extra:
+        connection["secret"] = {"access_token": connection["secret"], "extra_headers": extra}
+        security.check_public_fields(connection["secret"], *extra)
     endpoint = await security.check_destination(connection["endpoint"], connection.get("secret"))
     if connection["auth_type"] != "oauth2":
         return {**connection, "endpoint": endpoint}

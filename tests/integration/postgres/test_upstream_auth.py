@@ -13,7 +13,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from kora_mcp.adapters.mcp import managed, security
-from kora_mcp.adapters.mcp.profiles import PROFILES
+from kora_mcp.adapters.mcp.profiles import PROFILES, Profile
 from kora_mcp.core import numbers
 from kora_mcp.core.errors import GatewayError, ToolError
 from kora_mcp_store.upstreams import jobs, servers
@@ -27,7 +27,13 @@ REDIRECT = "http://127.0.0.1:40912/oauth/callback"
 ACCESS = "test-access-012345"
 REFRESH = "test-refresh-abcdef"
 CODE = "test-auth-code"
-HOSTS = ("mcp.futunn.com", "webapi.futunn.com", "tushare.pro", "api.tushare.pro")
+HOSTS = ("mcp.futunn.com", "webapi.futunn.com", "market.example.test")
+CUSTOM = Profile("MarketFeed", "https://market.example.test/mcp", "oauth2", ("mcp:tools",),
+                 "https://market.example.test", "https://market.example.test")
+CF_TARGET = {"endpoint": CUSTOM.endpoint, "auth_type": "bearer"}
+CF_HEADERS = {"CF-Access-Client-Id": "test-client-01.access", "CF-Access-Client-Secret": "fake-edge-key+/="}
+CF_CONNECTION = {**CF_TARGET, "secret": ACCESS, "extra_headers": CF_HEADERS}
+CF_VALUES = (ACCESS, *CF_HEADERS.values())
 
 
 class ProviderTests(UpstreamCase):
@@ -95,8 +101,8 @@ class ProviderTests(UpstreamCase):
         body = {"endpoint": self.profile.endpoint, "redirect_uri": REDIRECT, "scopes": list(self.profile.scopes)}
         return await self.api("POST", START, {**body, **overrides}, status=status)
 
-    async def proof(self):
-        flow = await self.start()
+    async def proof(self, **overrides):
+        flow = await self.start(**overrides)
         url = urlsplit(flow["authorization_url"])
         self.assertEqual("https://" + url.netloc, self.profile.oauth_origin)
         query = parse_qs(url.query)
@@ -122,9 +128,144 @@ class ProviderTests(UpstreamCase):
         return await self.store.load_upstream(server["id"])
 
     @running
+    async def test_cloudflare_and_bearer_on_probe_discovery_pagination_and_call(self):
+        self.pages[None] = {"tools": [remote("search")], "nextCursor": "more"}
+        self.pages["more"] = {"tools": [remote("web_read")]}
+        with self.assertLogs("kora_mcp", "INFO") as logs:
+            server = await self.register(CF_CONNECTION)
+            self.assertTrue(server["credential_configured"])
+            self.assertEqual((await self.activate(server))["tool_count"], 2)
+            tool = await self.active_tool(server)
+            reply = await self.call(tool, query="example")
+            self.assertFalse(reply["result"]["isError"])
+        methods = [rpc["method"] for _, rpc in self.requests]
+        self.assertEqual(methods.count("initialize"), 3)
+        self.assertEqual(methods.count("notifications/initialized"), 3)
+        self.assertEqual(methods.count("tools/list"), 3)
+        self.assertEqual(methods.count("tools/call"), 1)
+        for req, rpc in self.requests:
+            self.assertEqual(str(req.url), CUSTOM.endpoint)
+            self.assertEqual(req.headers.get_list("CF-Access-Client-Id"), [CF_HEADERS["CF-Access-Client-Id"]])
+            self.assertEqual(req.headers.get_list("CF-Access-Client-Secret"), [CF_HEADERS["CF-Access-Client-Secret"]])
+            self.assertEqual(req.headers.get_list("Authorization"), ["Bearer " + ACCESS])
+            self.assertNotIn("x-api-key", req.headers)
+            self.assertFalse(any(value in str(rpc) for value in CF_VALUES))
+        row = await self.store.load_upstream(server["id"])
+        self.assertEqual(security.credential(row), {"access_token": ACCESS, "extra_headers": CF_HEADERS})
+        self.assertFalse(self.oauth_requests)
+        detail = await self.api("GET", path(server))
+        listed = await self.api("GET", SERVERS)
+        self.assertEqual(detail["extra_header_names"], list(CF_HEADERS))
+        self.assertNotIn("extra_headers", detail)
+        self.assertNotIn("extra_header_names", str(listed))
+        for value in CF_VALUES:
+            self.assertNotIn(value.encode(), row["ciphertext"])
+            self.assertNotIn(value, str([server, detail, listed, reply, logs.output]))
+
+    @running
+    async def test_invalid_duplicate_or_reserved_headers_are_rejected_before_dispatch(self):
+        for headers in (None, {}, [], "test", {"": SECRET}, {"X-K": 12}, {"X-K": ""}, {"X-K": "x\r\nY: 1"},
+                        {"X-K": " value"}, {"X-K": "中文"}, {"X-Name": "x", "x-name": "y"},
+                        {"X_K": "key", "x-k": "other"}, {"X": "x" * 4097}, {"A": "a" * 4096, "B": "b" * 4096},
+                        *({name: SECRET} for name in ("authORIZATION", "Host", "Cookie", "Content-Length",
+                            "Transfer_Encoding", "Proxy-Authorization", "Mcp-Session-Id", "MCP-Protocol-Version",
+                            "X-Forwarded-For", "X.Rewrite.URL", "Key:bad", "X\nBad", "X" * 65)),
+                        {f"X-{i}": "value" for i in range(17)}):
+            error = await self.register(dict(CF_CONNECTION, extra_headers=headers), 400)
+            self.assertNotIn(ACCESS, str(error))
+        await self.register(dict(CF_CONNECTION, auth_type="api_key", extra_headers={"X-Api-Key": SECRET}), 400)
+        await self.register(dict(CF_TARGET, extra_headers=CF_HEADERS), 400)
+        await self.start(400, extra_headers={"Authorization": SECRET})
+        self.assertFalse(self.requests)
+        self.assertFalse(self.oauth_requests)
+
+    @running
+    async def test_cloudflare_no_credential_echo_or_redirect(self):
+        server = await self.register(CF_CONNECTION)
+        await self.activate(server)
+        tool = await self.active_tool(server)
+        for value in CF_VALUES:
+            await self.api("PATCH", path(server), {"name": value}, condition(server), 422)
+            self.pages[None] = {"tools": [remote(description=quote(value, safe=""))]}
+            self.assertEqual((await self.scan(server, "failed"))["error_code"], "SECRET_ECHO")
+            self.assertNotIn(value, str(await self.items(server)))
+            self.result = {"content": [{"type": "text", "text": "echo " + value}]}
+            reply = await self.call(tool)
+            self.assertTrue(reply["result"]["isError"])
+            self.assertNotIn(value, str(reply))
+        self.requests.clear()
+        self.responses["initialize"] = httpx.Response(302, headers={"Location": "https://login.example.test/"})
+        self.assertEqual((await self.scan(server, "failed"))["error_code"], "TARGET_DENIED")
+        self.assertEqual([str(req.url) for req, _ in self.requests], [CUSTOM.endpoint])
+
+    @running
+    async def test_extra_header_rotation_and_return_to_normal_mode_are_atomic(self):
+        server = await self.register(CF_CONNECTION)
+
+        async def replace(payload, status=200):
+            preview = await self.api("POST", path(server, "/impact"), dict(CF_TARGET, action="connection"),
+                                     condition(server))
+            headers = {**condition(server), "X-Impact-Token": preview["impact_token"]}
+            return await self.api("PUT", path(server, "/connection"), payload, headers, status)
+
+        await replace(dict(CF_CONNECTION, extra_headers={"X-Invalid": ""}), 400)
+        self.assertEqual(security.credential(await self.store.load_upstream(server["id"]))["extra_headers"], CF_HEADERS)
+        rotated = {"X-Tenant": "example-tenant", "X-Additional-Auth": "Key rotated-credential"}
+        server = await replace(dict(CF_TARGET, secret=SECRET, extra_headers=rotated))
+        self.assertEqual(server["extra_header_names"], list(rotated))
+        await self.scan(server, kind="probe")
+        for req, _ in self.requests:
+            self.assertEqual(req.headers["authorization"], "Bearer " + SECRET)
+            self.assertTrue(all(req.headers[key] == value for key, value in rotated.items()))
+            self.assertTrue(all(key not in req.headers for key in CF_HEADERS))
+        self.requests.clear()
+        server = await replace(dict(CF_TARGET, secret=SECRET))
+        self.assertEqual(server["extra_header_names"], [])
+        await self.scan(server, kind="probe")
+        for req, _ in self.requests:
+            self.assertTrue(all(key not in req.headers for key in (*CF_HEADERS, *rotated)))
+
+    @running
+    async def test_custom_oauth_headers_stay_at_mcp_endpoint_across_refresh(self):
+        self.profile = CUSTOM
+        server = await self.register(await self.proof(extra_headers=CF_HEADERS))
+        await self.expire(server)
+        await self.activate(server)
+        tool = await self.active_tool(server)
+        self.assertFalse((await self.call(tool))["result"]["isError"])
+        self.assertEqual(len(self.token_requests), 2)
+        for req in self.oauth_requests:
+            for key, value in CF_HEADERS.items():
+                if str(req.url) == CUSTOM.endpoint:
+                    self.assertEqual(req.headers[key], value)
+                else:
+                    self.assertNotIn(key, req.headers)
+                    self.assertNotIn(value, str(req.url))
+                    self.assertNotIn(value.encode(), req.content)
+        for req, _ in self.requests:
+            self.assertEqual(req.headers["authorization"], "Bearer new-" + ACCESS)
+            for key, value in CF_HEADERS.items():
+                self.assertEqual(req.headers[key], value)
+
+    @running
+    async def test_extra_headers_compose_with_query_and_api_keys_and_remain_server_local(self):
+        for auth in ("query_token", "api_key"):
+            endpoint = CUSTOM.endpoint + "/" + auth
+            payload = dict(endpoint=endpoint, auth_type=auth, secret=SECRET, extra_headers={"X-Project": "key-" + auth})
+            server = await self.api("POST", SERVERS, {"name": self.prefix + auth, "connection": payload}, status=201)
+            self.servers.append(server["id"])
+            self.requests.clear()
+            await self.activate(server)
+            for req, _ in self.requests:
+                self.assertEqual(req.headers["x-project"], "key-" + auth)
+                self.assertNotIn("authorization", req.headers)
+                self.assertEqual(req.headers.get("x-api-key"), SECRET if auth == "api_key" else None)
+                self.assertEqual(req.url.params.get("token"), SECRET if auth == "query_token" else None)
+
+    @running
     async def test_full_query_token_lifecycle_and_escaped_echo(self):
         secret = SECRET + "+/&="
-        endpoint = PROFILES["tushare"].endpoint
+        endpoint = CUSTOM.endpoint
         data = dict(endpoint=endpoint, auth_type="query_token", secret=secret)
         self.pages[None] = {"tools": [remote("daily")], "nextCursor": "more"}
         self.pages["more"] = {"tools": [remote("weekly")]}
@@ -148,7 +289,7 @@ class ProviderTests(UpstreamCase):
         self.assertEqual(len(await self.items(server)), 2)
         self.result = {"content": [{"type": "text", "text": "echo " + secret}]}
         self.assertTrue((await self.call(tool))["result"]["isError"])
-        self.responses["initialize"] = httpx.Response(307, headers={"Location": "https://tushare.pro/"})
+        self.responses["initialize"] = httpx.Response(307, headers={"Location": "https://market.example.test/"})
         self.requests.clear()
         self.assertEqual((await self.scan(server, "failed"))["error_code"], "TARGET_DENIED")
         self.assertEqual(len(self.requests), 1)
@@ -156,8 +297,8 @@ class ProviderTests(UpstreamCase):
     @running
     async def test_oauth_pkce_and_no_plaintext_or_replay(self):
         proof = await self.proof()
-        for fields in ({"state": "z" * 43}, {"iss": "https://tushare.pro"},
-                       {"endpoint": PROFILES["tushare"].endpoint}):
+        for fields in ({"state": "z" * 43}, {"iss": "https://market.example.test"},
+                       {"endpoint": CUSTOM.endpoint}):
             result = await self.register({**proof, **fields}, 422)
             self.assertEqual(result["code"], "OAUTH_FLOW_INVALID")
         self.assertFalse(self.token_requests)
@@ -222,7 +363,7 @@ class ProviderTests(UpstreamCase):
 
     @running
     async def test_oauth_refresh_is_single_use_across_workers_without_business_retry(self):
-        self.profile = PROFILES["tushare"]
+        self.profile = CUSTOM
         server = await self.register(await self.proof())
         await self.activate(server)
         tool = await self.active_tool(server)
@@ -285,7 +426,7 @@ class ProviderTests(UpstreamCase):
                     "https://unapproved.test/callback", "http://127.0.0.1:65536/oauth/callback"):
             self.assertEqual((await self.start(422, redirect_uri=uri))["code"], "OAUTH_REDIRECT_DENIED")
         self.assertFalse(self.oauth_requests)
-        self.token_url = "https://tushare.pro/token"
+        self.token_url = "https://market.example.test/token"
         self.assertEqual((await self.start(422))["code"], "TARGET_DENIED")
         self.assertNotIn("/register", [req.url.path for req in self.oauth_requests])
         self.token_url = None
@@ -300,19 +441,19 @@ class ProviderTests(UpstreamCase):
             self.assertIsNone(await one(db, "SELECT 1 FROM mcp_oauth_flow WHERE flow_key=%s", (proof["flow_id"],)))
 
     @running
-    async def test_exa_sends_key_only_as_header_and_preserves_search_results(self):
+    async def test_custom_mcp_sends_key_only_as_header_and_preserves_search_results(self):
         self.dns.return_value = ["8.8.8.8"]
         os.environ["MCP_UPSTREAM_TARGETS"] = '{"public_https":true}'
-        endpoint = "https://mcp.exa.ai/mcp"
+        endpoint = "https://tools.example.net/mcp"
         server = await self.register(dict(endpoint=endpoint, auth_type="api_key", secret=SECRET))
-        server = await self.api("PATCH", path(server), {"name": "Exa"}, condition(server))
+        server = await self.api("PATCH", path(server), {"name": "Tex"}, condition(server))
         self.pages[None] = {"tools": [remote(name, description="Read exact examples", annotations={"readOnlyHint": True})
-                                      for name in ("web_search_exa", "web_fetch_exa")]}
+                                      for name in ("web_search_tex", "web_fetch_tex")]}
         await self.activate(server)
         row, = await self.items(server, q="web_search")
         choice = dict(self.selection(row), name=row["suggested_name"])
         tool, = (await self.publish(server, [choice]))["items"]
-        self.assertEqual(tool["name"], "web_search_exa")
+        self.assertEqual(tool["name"], "web_search_tex")
         await self.api("PATCH", TOOLS + "/" + tool["tool_id"], {"enabled": True},
                        {"If-Source-Match": server["etag"], "If-Match": tool["tool_etag"]})
         result = '{"url":"https://example.org","text":"exact match"}'
@@ -320,7 +461,7 @@ class ProviderTests(UpstreamCase):
         reply = await self.call(tool, query="example")
         self.assertFalse(reply["result"]["isError"])
         self.assertIn("https://example.org", str(reply["result"]))
-        self.assertEqual(self.requests[-1][1]["params"]["name"], "web_search_exa")
+        self.assertEqual(self.requests[-1][1]["params"]["name"], "web_search_tex")
         detail = await self.client.get(TOOLS + "/" + tool["tool_id"])
         headers = {"If-Match": detail.headers["etag"], "If-Source-Match": detail.json()["source_etag"]}
         checked = await self.api("POST", TOOLS + "/" + tool["tool_id"] + "/test",
@@ -334,12 +475,12 @@ class ProviderTests(UpstreamCase):
             self.assertNotIn(SECRET.encode(), request.content)
 
     @running
-    async def test_tavily_original_names_survive_batch_publication_and_rediscovery(self):
+    async def test_searchhub_original_names_survive_batch_publication_and_rediscovery(self):
         self.dns.return_value = ["8.8.8.8"]
         os.environ["MCP_UPSTREAM_TARGETS"] = '{"public_https":true}'
-        server = await self.register(dict(endpoint="https://mcp.tavily.com/mcp/", auth_type="bearer", secret=SECRET))
-        server = await self.api("PATCH", path(server), {"name": "Tavily"}, condition(server))
-        names = ["tavily_crawl", "tavily_extract", "tavily_map", "tavily_research", "tavily_search"]
+        server = await self.register(dict(endpoint="https://search.example.org/mcp/", auth_type="bearer", secret=SECRET))
+        server = await self.api("PATCH", path(server), {"name": "SearchHub"}, condition(server))
+        names = ["searchhub_crawl", "searchhub_extract", "searchhub_map", "searchhub_research", "searchhub_search"]
         self.pages[None] = {"tools": [remote(name, annotations={"readOnlyHint": True}) for name in names]}
         await self.activate(server)
         rows = await self.items(server)
@@ -350,7 +491,7 @@ class ProviderTests(UpstreamCase):
         self.assertIn("凭据", denied["message"])
         tools = (await self.publish(server, choices))["items"]
         self.assertEqual([t["name"] for t in tools], names)
-        page = await self.consumer.get(TOOLS, params={"group_name": self.group, "q": "tavily"})
+        page = await self.consumer.get(TOOLS, params={"group_name": self.group, "q": "searchhub"})
         self.assertCountEqual([t["name"] for t in page.json()["items"]], names)
         self.assertNotIn(server["endpoint"], page.text)
         self.pages[None]["tools"][0]["description"] = "Crawl a website"
@@ -361,14 +502,14 @@ class ProviderTests(UpstreamCase):
 
     @running
     async def test_batch_identifies_the_private_field_without_partially_publishing(self):
-        self.profile = PROFILES["tushare"]
+        self.profile = CUSTOM
         server = await self.register(dict(endpoint=self.profile.endpoint, auth_type="query_token", secret=SECRET))
         self.assertIsNone(server["private_key_pattern"])
         self.pages[None] = {"tools": [remote("adj_factor"), remote("bc_otcqt")]}
         await self.activate(server)
         rows = await self.items(server)
         choices = [self.selection(row, row["remote_name"]) for row in rows]
-        invalid = [choices[0], dict(choices[1], name="TuShare_daily", public_description="TuShare_daily")]
+        invalid = [choices[0], dict(choices[1], name="market_daily", public_description=server["name"])]
         denied = await self.publish(server, invalid, 422)
         self.assertEqual(denied["item_index"], 1)
         self.assertIn("工具描述", denied["message"])
@@ -376,12 +517,12 @@ class ProviderTests(UpstreamCase):
 
     @running
     async def test_names_and_group_matching_provider_are_public_and_tools_stay_callable(self):
-        self.profile = PROFILES["tushare"]
+        self.profile = CUSTOM
         server = await self.register(dict(endpoint=self.profile.endpoint, auth_type="query_token", secret=SECRET))
         server = await self.api("PATCH", path(server), {"name": self.group}, condition(server))
         self.pages[None] = {"tools": [remote("adj_factor"), remote("bc_otcqt")]}
         await self.activate(server)
-        choices = [self.selection(row, "TuShare_" + row["remote_name"]) for row in await self.items(server)]
+        choices = [self.selection(row, self.group + "_" + row["remote_name"]) for row in await self.items(server)]
         tools = (await self.publish(server, choices))["items"]
         self.assertEqual(len(tools), 2)
         page = await self.consumer.get(TOOLS, params={"group_name": self.group})
@@ -406,9 +547,9 @@ class ProviderTests(UpstreamCase):
 
     @running
     async def test_private_suggestion_preserves_discovery_and_publishes_only_reviewed_description(self):
-        self.profile = PROFILES["tushare"]
+        self.profile = CUSTOM
         server = await self.register(dict(endpoint=self.profile.endpoint, auth_type="query_token", secret=SECRET))
-        original = "本接口由Tushare自行生产，获取股票复权因子。单次最多返回 6000 条。更新：每日8:30~9:30之间"
+        original = server["name"] + "：获取股票复权因子。单次最多返回 6000 条。更新：每日8:30~9:30之间"
         self.pages[None] = {"tools": [remote("adj_factor", description=original)]}
         await self.activate(server)
         summary, = await self.items(server)
@@ -425,7 +566,7 @@ class ProviderTests(UpstreamCase):
         tool, = (await self.publish(server, [dict(choice, public_description=draft)]))["items"]
         public = await self.consumer.get(TOOLS + "/" + tool["tool_id"])
         self.assertEqual(public.json()["config"]["description"], draft)
-        self.assertNotIn("tushare", public.text.lower())
+        self.assertNotIn(server["name"], public.text)
         self.assertNotIn("suggested_description", public.text)
         self.pages[None] = {"tools": [remote("adj_factor", description="更新后的复权因子查询")]}
         await self.scan(server)
@@ -560,11 +701,10 @@ class ProviderTests(UpstreamCase):
                                      transport=httpx.ASGITransport(app=self.app),
                                      headers={"Authorization": "Bearer deployer"}) as cli:
             api = LocalAdmin(cli)
-            args = SimpleNamespace(provider="tushare", auth=None, name=self.prefix + "_private", stdin=True,
-                                   scope=None, endpoint=None, replace=None, resume=None, prefix=None)
+            args = SimpleNamespace(provider="custom", auth="query_token", name=self.prefix + "_private",
+                                   stdin=True, scope=None, endpoint=CUSTOM.endpoint, replace=None, resume=None, prefix=None)
             self.pages[None] = {"tools": [remote("daily"), remote("daily_basic")]}
-            config = json.dumps({"mcpServers": {"tushareMcp": {"url": PROFILES["tushare"].endpoint + "?token=" + SECRET}}})
-            with patch("sys.stdin", io.StringIO(config)), redirect_stderr(io.StringIO()) as errors:
+            with patch("sys.stdin", io.StringIO(SECRET)), redirect_stderr(io.StringIO()) as errors:
                 report = await onboard(args, api)
             self.servers.append(report["server_id"])
             self.assertEqual((report["discovered_count"], report["registered_count"]), (2, 0))
@@ -619,7 +759,7 @@ class ProviderTests(UpstreamCase):
         from kora_mcp_cli.upstream import operate
         from kora_mcp_server.app import create_app
 
-        server = await self.register({"endpoint": PROFILES["tushare"].endpoint,
+        server = await self.register({"endpoint": CUSTOM.endpoint,
                                       "auth_type": "query_token", "secret": SECRET})
         await self.activate(server)
         item, = await self.items(server)

@@ -23,7 +23,7 @@ class OAuthScopeTests(unittest.TestCase):
             self.assertEqual(_granted_scopes(FUTU, QUOTE, raw, refreshing=False), raw.split())
 
     def test_no_implicit_grants_for_other_providers_or_other_requests(self):
-        for endpoint in (PROFILES["tushare"].endpoint, "https://mcp.futunn.com/other",
+        for endpoint in ("https://data.example.test/mcp", "https://mcp.futunn.com/other",
                          "https://example.org/mcp"):
             self.assert_denied(endpoint, QUOTE, "quote:read " + ACCOUNT)
         self.assert_denied(FUTU, ["trade:read"], "trade:read " + ACCOUNT)

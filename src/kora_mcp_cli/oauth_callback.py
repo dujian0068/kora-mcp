@@ -25,7 +25,7 @@ def callback_params(target, expected):
     return {k: query[k][0] for k in ("code", "state", "iss") if k in query}
 
 
-async def authorize(api, endpoint, scopes, allowed_origin):
+async def authorize(api, endpoint, scopes, allowed_origin, *, extra_headers=None):
     result = asyncio.get_running_loop().create_future()
     expected = None
 
@@ -55,6 +55,7 @@ async def authorize(api, endpoint, scopes, allowed_origin):
         host = f"127.0.0.1:{listener.sockets[0].getsockname()[1]}"
         flow = await api("POST", "mcp-oauth/start", {
             "endpoint": endpoint, "scopes": scopes, "redirect_uri": f"http://{host}/oauth/callback",
+            **({"extra_headers": extra_headers} if extra_headers else {}),
         })
         url = flow["authorization_url"]
         parsed = urlsplit(url)

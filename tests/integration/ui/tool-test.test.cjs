@@ -13,7 +13,7 @@ const response = (text, isError = false) => ({ json: {
 } });
 async function fixture(t, opts = {}) {
   const calls = [];
-  const name = "web_search_exa", path = toolPath(name);
+  const name = "article_search", path = toolPath(name);
   const config = { kind: "mcp", enabled: true, side_effects: false, group_name: "search", source_key: "search_server",
     timeout_ms: 30000, target: { remote_name: name }, description: "检索网页，返回相关页面的标题、链接和内容摘要。",
     input_schema: search, ...opts.config };

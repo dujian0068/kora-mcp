@@ -10,8 +10,8 @@ const origin = "http://127.0.0.1", callback = origin + "/oauth/callback", state 
 const profiles = {
   futu: { name: "富途", endpoint: "https://mcp.futunn.com/mcp", oauth_origin: "https://webapi.futunn.com",
     auth_type: "oauth2", scopes: ["quote:read"] },
-  tushare: { name: "Tushare", endpoint: "https://api.tushare.pro/mcp/", auth_type: "query_token" },
 };
+const custom = { name: "MarketFeed", endpoint: "https://feed.example.test/mcp/", auth_type: "query_token" };
 const flow = { flow_id: uuid(5), authorization_url: profiles.futu.oauth_origin + "/confirm?" +
   new URLSearchParams({ state, redirect_uri: callback, scope: "quote:read", code_challenge_method: "S256" }) };
 const button = (page, scope, name) => page.locator(scope).getByRole("button", { name, exact: true });
@@ -21,7 +21,7 @@ const summary = ({ candidate, ...row }) => ({ ...row, read_only_hint: candidate?
 async function fixture(t, opts = {}) {
   const history = [];
   const tag = '"' + uuid(6) + '"';
-  const server = { id: sid, ...(opts.futu ? profiles.futu : profiles.tushare), etag: tag, enabled: true, credential_configured: true,
+  const server = { id: sid, ...(opts.futu ? profiles.futu : custom), etag: tag, enabled: true, credential_configured: true,
     private_key_pattern: opts.keyPattern || null,
     timeout_ms: opts.timeout ?? 30000, prefix: "", auto_discover: false, interval_seconds: opts.interval ?? 600,
     health: "healthy", last_checked_at: null, last_discovered_at: null, discovered_count: 1, registered_count: 0 };
@@ -33,7 +33,7 @@ async function fixture(t, opts = {}) {
   const entries = [item];
   if (opts.batch) entries.push({ ...item, id: uuid(9), remote_name: "adj_factor", suggested_name: "adj_factor",
     suggested_description: "获取股票复权因子，单次最多返回 6000 条。",
-    candidate: { ...item.candidate, description: "本接口由Tushare自行生产，获取股票复权因子，单次最多返回 6000 条。" } });
+    candidate: { ...item.candidate, description: "MarketFeed：获取股票复权因子，单次最多返回 6000 条。" } });
   let created = !!opts.created;
   const page = await consolePage(t, (req, path, params) => {
     const route = path.slice(root.length), method = req.method();
@@ -52,7 +52,7 @@ async function fixture(t, opts = {}) {
         message: "富途返回了额外权限或无法识别的账户范围，网关已拒绝该令牌。", request_id: uuid(9) } };
       created = true;
       Object.assign(server, { name: value.name, enabled: false, endpoint: value.connection.endpoint,
-        auth_type: value.connection.auth_type });
+        auth_type: value.connection.auth_type, extra_header_names: Object.keys(value.connection.extra_headers || {}) });
       return { status: 201, json: server };
     }
     const base = "mcp-servers/" + sid;
@@ -94,7 +94,7 @@ async function fixture(t, opts = {}) {
       return { json: detail };
     }
     if (route === "groups") return ok((opts.groups || ["market"]).map(group_name => ({ group_name, config: { enabled: true } })));
-    if (method === "PUT" && ["groups/quotes", "groups/TUSHARE_data"].includes(route)) {
+    if (method === "PUT" && ["groups/quotes", "groups/MARKETFEED_data"].includes(route)) {
       return { status: 201, json: { group_name: route.split("/")[1], config: value } };
     }
     if (route === base + "/publications") {
@@ -135,8 +135,11 @@ async function fixture(t, opts = {}) {
   return { page, history, tag, item, entries };
 }
 
-async function fillTushare(page, value) {
-  await page.click('[data-provider="tushare"]');
+async function fillCustom(page, value) {
+  await page.click('[data-provider="custom"]');
+  await page.fill("#connect-name", custom.name);
+  await page.fill("#connect-endpoint", custom.endpoint);
+  await page.selectOption("#connect-auth", custom.auth_type);
   await page.fill("#connect-secret", value);
   await page.click("#connect-submit");
 }
@@ -160,16 +163,15 @@ async function publish(page, newGroup = false) {
   await page.locator("#server-view .server-message").filter({ hasText: "已发布 1" }).waitFor();
 }
 
-test("Tushare accepts the official JSON, probes and discovers without publishing, then publishes with reviewed conditions", async t => {
+test("custom query token is sent separately, discovery and publication keep review conditions", async t => {
   const { page, history, tag } = await fixture(t);
-  await fillTushare(page, JSON.stringify({ mcpServers: { tushareMcp: { url:
-    profiles.tushare.endpoint + "?token=private-test%2B%2F%3D" } } }, null, 2));
+  await fillCustom(page, "private-test+/=");
   await page.locator(".item-check").waitFor();
   assert.equal(await page.inputValue("#connect-secret"), "");
   assert.ok(!(await page.locator("body").innerText()).includes("private-test"));
   const writes = history.filter(r => r.method !== "GET");
   assert.deepEqual(writes.map(r => r.method), ["POST","POST","POST","PATCH"]);
-  assert.deepEqual(writes[0].value.connection, { endpoint: profiles.tushare.endpoint, auth_type: "query_token", secret: "private-test+/=" });
+  assert.deepEqual(writes[0].value.connection, { endpoint: custom.endpoint, auth_type: "query_token", secret: "private-test+/=" });
   assert.equal(writes[1].value.kind, "probe");
   assert.equal(writes[3].headers["x-impact-token"], "proof");
   assert.equal(writes[3].headers["if-match"], tag);
@@ -214,9 +216,9 @@ test("published server items can be tested from the list and from the tool detai
   assert.ok(await page.isHidden("#tool-test"));
 });
 
-test("Gateway publishes all five Tavily tools with their original suggested names", async t => {
-  const { page, history, entries, item } = await fixture(t, { created: true, keyPattern: "tavily" });
-  const names = ["tavily_crawl", "tavily_extract", "tavily_map", "tavily_research", "tavily_search"];
+test("Gateway publishes all five SearchHub tools with their original suggested names", async t => {
+  const { page, history, entries, item } = await fixture(t, { created: true, keyPattern: "searchhub" });
+  const names = ["searchhub_crawl", "searchhub_extract", "searchhub_map", "searchhub_research", "searchhub_search"];
   entries.splice(0, 1, ...names.map(name => ({ ...item, id: toolId(name), remote_name: name,
     suggested_name: name, suggested_description: "Read web content" })));
   await page.click(".server-row .name");
@@ -233,8 +235,8 @@ test("Gateway publishes all five Tavily tools with their original suggested name
 });
 
 test("Gateway allows provider labels in tools and groups but still rejects duplicate names", async t => {
-  const { page, history } = await fixture(t, { created: true, batch: true, keyPattern: "tushare",
-    groups: ["tushare", "test_TuShare", "market_data"] });
+  const { page, history } = await fixture(t, { created: true, batch: true, keyPattern: "marketfeed",
+    groups: ["marketfeed", "test_MarketFeed", "market_data"] });
   await page.click(".server-row .name");
   await page.getByLabel("选择 daily").check();
   await page.getByLabel("选择 adj_factor").check();
@@ -242,8 +244,8 @@ test("Gateway allows provider labels in tools and groups but still rejects dupli
   await page.locator("#server-review").waitFor();
   assert.match(await page.innerText("#publish-group-note"), /展示给客户端/);
   assert.equal(await page.locator("#publish-group option:disabled").count(), 0);
-  assert.equal(await page.textContent('#publish-group option[value=tushare]'), "tushare");
-  await page.selectOption("#publish-group", "tushare");
+  assert.equal(await page.textContent('#publish-group option[value=marketfeed]'), "marketfeed");
+  await page.selectOption("#publish-group", "marketfeed");
   const draft = page.locator(".publish-description").first();
   await draft.fill("保留手动修改");
   await page.check("#confirm-read");
@@ -251,36 +253,36 @@ test("Gateway allows provider labels in tools and groups but still rejects dupli
   await page.click("#publish-submit");
   await page.locator("#server-review .error").filter({ hasText: "公开工具名不能重复" }).waitFor();
   assert.ok(!history.some(r => r.route.endsWith("/publications")));
-  await page.locator(".publish-name").first().fill("tushare_daily");
+  await page.locator(".publish-name").first().fill("marketfeed_daily");
   await page.click("#publish-submit");
   await page.locator("#server-view .server-message").filter({ hasText: "已发布 2" }).waitFor();
   const rows = history.find(r => r.route.endsWith("/publications")).value.items;
-  assert.deepEqual(rows.map(r => r.group_name), ["tushare", "tushare"]);
-  assert.deepEqual(rows.map(r => r.name), ["tushare_daily", "adj_factor"]);
+  assert.deepEqual(rows.map(r => r.group_name), ["marketfeed", "marketfeed"]);
+  assert.deepEqual(rows.map(r => r.name), ["marketfeed_daily", "adj_factor"]);
   assert.equal(rows[0].public_description, "保留手动修改");
 });
 
 test("Gateway selects a newly created provider group without losing the draft", async t => {
-  const { page, history } = await fixture(t, { created: true, keyPattern: "tushare" });
+  const { page, history } = await fixture(t, { created: true, keyPattern: "marketfeed" });
   await page.click(".server-row .name");
   await button(page, "#server-entries", "发布").click();
   await page.fill(".publish-description", "保留手动修改");
   await page.click("#new-group");
-  await page.fill("#new-group-form input", "TUSHARE_data");
+  await page.fill("#new-group-form input", "MARKETFEED_data");
   await page.click("#new-group-form button[type=submit]");
   await page.locator("#server-group").waitFor({ state: "hidden" });
-  assert.equal(await page.inputValue("#publish-group"), "TUSHARE_data");
+  assert.equal(await page.inputValue("#publish-group"), "MARKETFEED_data");
   assert.equal(await page.inputValue(".publish-description"), "保留手动修改");
-  assert.equal(history.find(r => r.route === "groups/TUSHARE_data").headers["if-none-match"], "*");
+  assert.equal(history.find(r => r.route === "groups/MARKETFEED_data").headers["if-none-match"], "*");
   assert.ok(!history.some(r => r.route.endsWith("/publications")));
 });
 
 test("groups with a provider label remain selectable", async t => {
-  const { page } = await fixture(t, { created: true, keyPattern: "tushare", groups: ["tushare"] });
+  const { page } = await fixture(t, { created: true, keyPattern: "marketfeed", groups: ["marketfeed"] });
   await page.click(".server-row .name");
   await button(page, "#server-entries", "发布").click();
-  await page.selectOption("#publish-group", "tushare");
-  assert.equal(await page.inputValue("#publish-group"), "tushare");
+  await page.selectOption("#publish-group", "marketfeed");
+  assert.equal(await page.inputValue("#publish-group"), "marketfeed");
 });
 
 test("select all follows individual selections, skips ineligible tools and clears without publishing", async t => {
@@ -398,7 +400,7 @@ test("update keeps a published description until the latest discovered draft is 
 
 test("a missing safe draft cannot fall back to a private description or submit an empty field", async t => {
   const { page, item, history } = await fixture(t, { created: true });
-  item.candidate.description = "https://api.tushare.pro/mcp/";
+  item.candidate.description = custom.endpoint;
   item.suggested_description = null;
   await page.click(".server-row .name");
   await button(page, "#server-entries", "发布").click();
@@ -410,15 +412,18 @@ test("a missing safe draft cannot fall back to a private description or submit a
   assert.ok(history.every(r => r.method === "GET"));
 });
 
-test("wrong host, extra token and invalid Tushare JSON never reach the gateway or error text", async t => {
+test("a custom credential field rejects full URLs and configuration without exposing either", async t => {
   const { page, history } = await fixture(t);
-  await page.click('[data-provider="tushare"]');
-  for (const value of ["https://other.test/mcp/?token=private-test", profiles.tushare.endpoint + "?token=private-test&token=x",
+  await page.click('[data-provider="custom"]');
+  await page.fill("#connect-name", custom.name);
+  await page.fill("#connect-endpoint", custom.endpoint);
+  await page.selectOption("#connect-auth", "query_token");
+  for (const value of ["https://other.test/mcp/?token=private-test", custom.endpoint + "?token=private-test&token=x",
       '{"mcpServers":{"a":{"url":"private-test","url":"x"}}}', '{"mcpServers":{"a":{"url":"private-test',
       '{"mcpServers":{"a":{"url":"https://other.test/mcp/?token=private-test"}}}']) {
     await page.fill("#connect-secret", value);
     await page.click("#connect-submit");
-    await page.locator("#server-connect .error").filter({ hasText: "请粘贴" }).waitFor();
+    await page.locator("#server-connect .error").filter({ hasText: "请只填写访问凭据" }).waitFor();
     assert.equal(await page.inputValue("#connect-secret"), "");
     assert.ok(!(await page.locator("body").innerText()).includes("private-test"));
   }
@@ -427,7 +432,7 @@ test("wrong host, extra token and invalid Tushare JSON never reach the gateway o
 
 test("probe failure leaves a saved disabled server, permits replacing credentials, and displays job history", async t => {
   const { page, history, tag } = await fixture(t, { jobError: "AUTH_FAILED" });
-  await fillTushare(page, "private-test");
+  await fillCustom(page, "private-test");
   await page.locator("#server-view .error").filter({ hasText: "认证失败" }).waitFor();
   assert.equal(history.filter(r => r.route.endsWith("/enabled")).length, 0);
   await page.click("#jobs-tab");
@@ -527,8 +532,11 @@ test("server bookmark opens the private page after login and loses credentials o
   await page.reload();
   await page.fill("#token", "temp-admin");
   await page.click("#signin button");
-  await page.click('[data-provider="tushare"]');
+  await page.click('[data-provider="custom"]');
   await page.fill("#connect-secret", "private-test");
+  await page.selectOption("#connect-provider", "futu");
+  assert.equal(await page.inputValue("#connect-secret"), "");
+  assert.ok(await page.isHidden("#credential-field"));
   await page.selectOption("#connect-provider", "custom");
   assert.equal(await page.inputValue("#connect-secret"), "");
   await page.fill("#connect-name", "测试服务");
@@ -581,68 +589,46 @@ test("an unexpected authorization host is never opened", async t => {
   assert.ok(history.every(r => r.method === "GET" || r.route === "mcp-oauth/start"));
 });
 
-test("Exa recognizes the official address and sends an API key without publishing", async t => {
+test("only Futu and custom choices are offered, with fixed Futu OAuth settings", async t => {
+  const { page } = await fixture(t);
+  assert.deepEqual(await page.locator(".provider").evaluateAll(nodes => nodes.map(n => n.dataset.provider)),
+    ["futu", "custom"]);
+  await page.click('[data-provider="futu"]');
+  assert.deepEqual(await page.locator("#connect-provider option").evaluateAll(nodes => nodes.map(n => n.value)),
+    ["futu", "custom"]);
+  assert.equal(await page.inputValue("#connect-endpoint"), profiles.futu.endpoint);
+  assert.ok(await page.locator("#connect-endpoint").evaluate(node => node.readOnly));
+  assert.equal(await page.inputValue("#connect-auth"), "oauth2");
+  assert.match(await page.innerText("#connect-note"), /quote:read/);
+  assert.ok(await page.isHidden("#credential-field"));
+});
+
+test("no custom host selects credentials or a name on behalf of the operator", async t => {
   const { page, history } = await fixture(t);
-  const endpoint = "https://mcp.exa.ai/mcp";
   await page.click('[data-provider="custom"]');
-  await page.fill("#connect-endpoint", "https://mcp.exa.ai.example.org/mcp");
-  assert.equal(await page.inputValue("#connect-auth"), "bearer");
-  assert.doesNotMatch(await page.innerText("#connect-note"), /Exa/);
-  await page.fill("#connect-endpoint", endpoint + "/");
-  assert.equal(await page.inputValue("#connect-endpoint"), endpoint);
-  assert.equal(await page.inputValue("#connect-name"), "Exa");
-  assert.equal(await page.inputValue("#connect-auth"), "api_key");
-  assert.match(await page.innerText("#connect-note"), /Exa API Key.*X-API-Key/);
-  await page.fill("#connect-secret", "YOUR_EXA_API_KEY");
-  await page.click("#connect-submit");
-  await page.locator("#server-connect .error").filter({ hasText: "占位符" }).waitFor();
+  const methods = await page.locator("#connect-auth option").evaluateAll(nodes => nodes.map(n => n.value));
+  assert.deepEqual(methods, ["bearer", "api_key", "query_token", "oauth2"]);
+  for (const url of ["https://mcp.exa.ai/mcp", "https://mcp.tavily.com/mcp/", "https://api.tushare.pro/mcp/"]) {
+    await page.fill("#connect-endpoint", url);
+    assert.equal(await page.inputValue("#connect-name"), "");
+    assert.equal(await page.inputValue("#connect-auth"), "bearer");
+    assert.equal(await page.inputValue("#connect-endpoint"), url);
+  }
   assert.ok(history.every(r => r.method === "GET"));
-  await page.fill("#connect-secret", "exa-private-test");
-  await page.click("#connect-submit");
-  await page.locator(".item-check").waitFor();
-  const created = history.find(r => r.route === "mcp-servers" && r.method === "POST");
-  assert.deepEqual(created.value.connection, { endpoint, auth_type: "api_key", secret: "exa-private-test" });
-  assert.equal(created.value.name, "Exa");
-  assert.ok(history.every(r => !r.route.endsWith("/publications")));
-  assert.equal(await page.inputValue("#connect-secret"), "");
 });
 
-test("Exa links split into the fixed endpoint and a masked key, never carried across hosts", async t => {
+test("pasted service links containing credentials are blocked before insertion", async t => {
   const { page, history } = await fixture(t);
-  const endpoint = "https://mcp.exa.ai/mcp";
-  const link = endpoint + "?exaApiKey=exa-private%2Dtest";
   await page.click('[data-provider="custom"]');
-  await page.fill("#connect-name", "文章检索");
-  await page.fill("#connect-endpoint", link);
-  assert.equal(await page.inputValue("#connect-name"), "文章检索");
-  assert.equal(await page.inputValue("#connect-endpoint"), endpoint);
-  assert.equal(await page.inputValue("#connect-auth"), "api_key");
-  assert.equal(await page.getAttribute("#connect-secret", "type"), "password");
-  assert.equal(await page.inputValue("#connect-secret"), "exa-private-test");
-  await page.fill("#connect-endpoint", "https://other.example/mcp");
-  assert.equal(await page.inputValue("#connect-secret"), "");
-  await page.fill("#connect-secret", link);
-  assert.equal(await page.inputValue("#connect-secret"), "");
-  await page.fill("#connect-endpoint", endpoint);
-  await page.fill("#connect-secret", link);
-  assert.match(await page.innerText("#connect-note"), /已提取 Exa/);
-  await page.click("#connect-submit");
-  await page.locator(".item-check").waitFor();
-  assert.ok(history.every(r => !JSON.stringify(r).includes("exaApiKey")));
-  const created = history.find(r => r.route === "mcp-servers" && r.method === "POST");
-  assert.deepEqual(created.value.connection, { endpoint, auth_type: "api_key", secret: "exa-private-test" });
-});
-
-test("Exa and Tavily never accept one another's parameters or a spoofed host", async t => {
-  const { page, history } = await fixture(t);
-  const endpoint = "https://mcp.exa.ai/mcp";
-  const query = "?exaApiKey=exa-private-test";
-  await page.click('[data-provider="custom"]');
-  for (const value of ["https://mcp.tavily.com/mcp/" + query, endpoint + "?tavilyApiKey=private-test",
-    "https://mcp.exa.ai.other.test/mcp" + query, "http://mcp.exa.ai/mcp" + query,
-    "https://mcp.exa.ai:8443/mcp" + query, endpoint + query + "&exaApiKey=other",
-    endpoint + query + "#fragment", endpoint + query + "&other=1", endpoint + query + "%0D"]) {
-    await page.fill("#connect-endpoint", value);
+  for (const link of ["https://mcp.exa.ai/mcp?exaApiKey=private-test",
+    "https://mcp.tavily.com/mcp/?tavilyApiKey=private-test", "https://feed.example.test/mcp?token=private-test",
+    "https://name:private-test@feed.example.test/mcp"]) {
+    await page.fill("#connect-secret", "old-key");
+    assert.ok(await page.locator("#connect-endpoint").evaluate((input, link) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", link);
+      return !input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true, bubbles: true }));
+    }, link));
     assert.equal(await page.inputValue("#connect-endpoint"), "");
     assert.equal(await page.inputValue("#connect-secret"), "");
     assert.doesNotMatch(await page.innerText("#server-connect"), /private-test/);
@@ -650,105 +636,205 @@ test("Exa and Tavily never accept one another's parameters or a spoofed host", a
   assert.ok(history.every(r => r.method === "GET"));
 });
 
-test("pasting the full Tavily link imports only the masked credential before any request", async t => {
+test("query strings and fragments are never copied into a credential or sent to a server", async t => {
   const { page, history } = await fixture(t);
-  const endpoint = "https://mcp.tavily.com/mcp/";
   await page.click('[data-provider="custom"]');
-  await page.selectOption("#connect-auth", "api_key");
-  const prevented = await page.locator("#connect-endpoint").evaluate((input, value) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", value);
-    return !input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true, bubbles: true }));
-  }, endpoint + "?tavilyApiKey=tvly-private-test");
-  assert.ok(prevented);
-  assert.equal(await page.inputValue("#connect-endpoint"), endpoint);
-  assert.equal(await page.inputValue("#connect-name"), "Tavily");
-  assert.equal(await page.inputValue("#connect-auth"), "bearer");
-  assert.equal(await page.getAttribute("#connect-secret", "type"), "password");
-  assert.equal(await page.inputValue("#connect-secret"), "tvly-private-test");
-  assert.match(await page.innerText("#connect-note"), /已提取/);
-  assert.ok(history.every(r => r.method === "GET"));
-  assert.doesNotMatch(await page.innerText("body"), /private-test/);
-  await page.click("#connect-submit");
-  await page.locator(".item-check").waitFor();
-  const requests = history.filter(r => r.method === "POST" && r.route === "mcp-servers");
-  assert.equal(requests.length, 1);
-  assert.deepEqual(requests[0].value.connection, { endpoint, auth_type: "bearer", secret: "tvly-private-test" });
-  assert.equal(await page.inputValue("#connect-secret"), "");
-  assert.ok(history.every(r => !JSON.stringify(r).includes("tavilyApiKey")));
-});
-
-test("Tavily URL accepts field input and does not carry the credential to another address", async t => {
-  const { page, history } = await fixture(t);
-  const endpoint = "https://mcp.tavily.com/mcp/";
-  const link = endpoint + "?tavilyApiKey=tvly-private%2Dtest";
-  await page.click('[data-provider="custom"]');
-  await page.fill("#connect-name", "研究搜索");
-  await page.selectOption("#connect-auth", "oauth2");
-  await page.fill("#connect-endpoint", link);
-  assert.equal(await page.inputValue("#connect-auth"), "bearer");
-  assert.equal(await page.inputValue("#connect-name"), "研究搜索");
-  assert.equal(await page.inputValue("#connect-endpoint"), endpoint);
-  assert.equal(await page.inputValue("#connect-secret"), "tvly-private-test");
-  assert.ok(await page.isHidden("#connect-scopes"));
-  await page.fill("#connect-endpoint", "https://other.example/mcp");
-  assert.equal(await page.inputValue("#connect-secret"), "");
-  await page.fill("#connect-secret", link);
-  assert.equal(await page.inputValue("#connect-secret"), "");
-  assert.equal(await page.inputValue("#connect-endpoint"), "https://other.example/mcp");
-  await page.fill("#connect-endpoint", endpoint);
-  await page.fill("#connect-secret", link);
-  assert.equal(await page.inputValue("#connect-secret"), "tvly-private-test");
-  await page.selectOption("#connect-auth", "api_key");
-  assert.equal(await page.inputValue("#connect-secret"), "");
-  assert.ok(history.every(r => r.method === "GET"));
-});
-
-test("invalid Tavily links and the documentation placeholder are never submitted or echoed", async t => {
-  const { page, history } = await fixture(t);
-  const endpoint = "https://mcp.tavily.com/mcp/";
-  const query = "?tavilyApiKey=tvly-private-test";
-  await page.click('[data-provider="custom"]');
-  await page.fill("#connect-name", "Tavily");
-  for (const value of [
-    "http://mcp.tavily.com/mcp/" + query, "https://mcp.tavily.com.other.test/mcp/" + query,
-    "https://user@mcp.tavily.com/mcp/" + query, "https://mcp.tavily.com:8443/mcp/" + query,
-    "https://mcp.tavily.com/other/" + query, endpoint + query + "&tavilyApiKey=second",
-    endpoint + query + "&other=1", endpoint + query + "#fragment", endpoint + query + "%0A",
-    endpoint + "?tavilyApiKey=", endpoint + "?tavilyApiKey=" + "x".repeat(4097),
-  ]) {
-    await page.fill("#connect-endpoint", value);
-    assert.equal(await page.inputValue("#connect-endpoint"), "", "invalid link of length " + value.length);
+  await page.fill("#connect-name", "日报");
+  for (const address of [custom.endpoint + "?key=private-test", custom.endpoint + "#private-test",
+    '{"mcpServers":{"feed":{"url":"https://feed.example.test/?token=private-test"}}}']) {
+    await page.fill("#connect-endpoint", address);
+    assert.equal(await page.inputValue("#connect-endpoint"), "");
     assert.equal(await page.inputValue("#connect-secret"), "");
-    assert.match(await page.innerText("#server-connect .error"), /官方 MCP 链接/);
-    assert.doesNotMatch(await page.innerText("body"), /private-test/);
+    assert.match(await page.innerText("#server-connect .error"), /分别填写/);
   }
-  await page.fill("#connect-endpoint", endpoint + "?tavilyApiKey=tvly-YOUR_API_KEY");
-  assert.equal(await page.inputValue("#connect-endpoint"), endpoint);
-  assert.equal(await page.inputValue("#connect-secret"), "");
-  assert.match(await page.innerText("#server-connect .error"), /示例占位符/);
-  await page.click("#connect-submit");
   assert.ok(history.every(r => r.method === "GET"));
 });
 
-test("Tavily suggests the Bearer header only for the official endpoint and never puts keys in the URL", async t => {
+test("changing the custom endpoint or authentication type always clears the secret", async t => {
+  const { page } = await fixture(t);
+  await page.click('[data-provider="custom"]');
+  await page.fill("#connect-endpoint", custom.endpoint);
+  await page.fill("#connect-secret", "private-test");
+  await page.fill("#connect-endpoint", "https://new.example.test/mcp");
+  assert.equal(await page.inputValue("#connect-secret"), "");
+  for (const auth of ["api_key", "query_token", "oauth2"]) {
+    await page.fill("#connect-secret", "private-test");
+    await page.selectOption("#connect-auth", auth);
+    assert.equal(await page.inputValue("#connect-secret"), "");
+  }
+  assert.ok(await page.isVisible("#connect-scope"));
+  assert.ok(await page.isHidden("#connect-secret"));
+});
+
+test("manual Bearer credentials work for an arbitrary custom service", async t => {
   const { page, history } = await fixture(t);
   await page.click('[data-provider="custom"]');
-  await page.fill("#connect-name", "tavily");
-  await page.selectOption("#connect-auth", "api_key");
-  await page.fill("#connect-endpoint", "https://mcp.tavily.com.example/mcp/");
-  assert.doesNotMatch(await page.innerText("#connect-note"), /Tavily/);
-  const endpoint = "https://mcp.tavily.com/mcp/";
-  await page.fill("#connect-endpoint", endpoint);
-  assert.match(await page.innerText("#connect-note"), /选为「Bearer Token」/);
-  await page.selectOption("#connect-auth", "bearer");
-  assert.match(await page.innerText("#connect-note"), /无需加 Bearer 前缀/);
+  await page.fill("#connect-name", "我的检索服务");
+  await page.fill("#connect-endpoint", custom.endpoint);
   await page.fill("#connect-secret", "private-test");
   await page.click("#connect-submit");
   await page.locator(".item-check").waitFor();
-  assert.deepEqual(history.find(r => r.route === "mcp-servers" && r.method === "POST").value.connection,
-    { endpoint, auth_type: "bearer", secret: "private-test" });
+  const created = history.find(r => r.route === "mcp-servers" && r.method === "POST");
+  assert.equal(created.value.name, "我的检索服务");
+  assert.deepEqual(created.value.connection, { endpoint: custom.endpoint, auth_type: "bearer", secret: "private-test" });
   assert.equal(await page.inputValue("#connect-secret"), "");
+});
+
+const exampleHeaders = {
+  "CF-Access-Client-Id": "private-test-id.access", "CF-Access-Client-Secret": "private-test-edge",
+};
+
+async function openWithHeaders(page) {
+  await page.click('[data-provider="custom"]');
+  await page.fill("#connect-name", "WebSearch");
+  await page.fill("#connect-endpoint", custom.endpoint);
+  assert.ok(await page.isChecked("#mode-normal"));
+  assert.ok(await page.isHidden("#connect-headers"));
+  await page.check("#mode-headers");
+}
+
+async function fillHeader(page, key, value, index = 0) {
+  await page.locator(".header-key").nth(index).fill(key);
+  await page.locator(".header-value").nth(index).fill(value);
+}
+
+async function fillExample(page) {
+  await page.fill("#connect-secret", "Bearer private-test-origin+/=");
+  for (const [i, [key, value]] of Object.entries(exampleHeaders).entries()) {
+    if (i) await page.click("#add-header");
+    await fillHeader(page, key, value, i);
+  }
+}
+
+test("extra header rows with Bearer auth send the Cloudflare example only in the connection body", async t => {
+  const { page, history } = await fixture(t);
+  await openWithHeaders(page);
+  await page.fill("#connect-secret", "private-test");
+  await page.click("#connect-submit");
+  assert.ok(history.every(row => row.method === "GET"));
+  await fillExample(page);
+  assert.ok(await page.locator(".header-value").evaluateAll(nodes => nodes.length === 2 &&
+    nodes.every(el => el.type === "password" && el.autocomplete === "off" && el.required)));
+  await page.click("#connect-submit");
+  await page.locator(".item-check").waitFor();
+  const created = history.find(row => row.route === "mcp-servers" && row.method === "POST");
+  assert.deepEqual(created.value.connection, { endpoint: custom.endpoint, auth_type: "bearer",
+    secret: "private-test-origin+/=", extra_headers: exampleHeaders });
+  assert.equal(await page.inputValue("#connect-secret"), "");
+  assert.ok(await page.locator(".header-value").evaluateAll(nodes => nodes.every(el => !el.value)));
+  assert.match(await page.innerText("#server-detail"), /CF-Access-Client-Id、CF-Access-Client-Secret/);
+  assert.doesNotMatch(await page.innerText("#server-view"), /private-test/);
+  assert.doesNotMatch(JSON.stringify(history.filter(row => row !== created)), /private-test/);
+  assert.doesNotMatch(JSON.stringify(created.headers), /private-test/);
+  await button(page, "#server-detail", "设置").click();
+  assert.ok(await page.isHidden("#connect-mode"));
+  assert.ok(await page.isHidden("#connect-headers"));
+});
+
+test("header credentials are cleared on endpoint change, method switch, key rename and cancel", async t => {
+  const { page, history } = await fixture(t);
+  await openWithHeaders(page);
+  async function fill() {
+    await page.fill("#connect-secret", "private-test");
+    await fillHeader(page, "X-First", "private-test");
+  }
+  async function empty() {
+    assert.equal(await page.inputValue("#connect-secret"), "");
+    assert.equal(await page.inputValue(".header-value"), "");
+  }
+  await fill();
+  await page.fill("#connect-endpoint", "https://other.example.test/mcp");
+  await empty();
+  await fill();
+  await page.selectOption("#connect-auth", "api_key");
+  await empty();
+  await fill();
+  await page.fill(".header-key", "X-Renamed");
+  assert.equal(await page.inputValue(".header-value"), "");
+  await fill();
+  await button(page, "#server-connect", "取消").click();
+  await page.waitForFunction(() => !document.querySelector(".header-value").value);
+  await empty();
+  await page.click('[data-provider="futu"]');
+  assert.ok(await page.isHidden("#connect-mode"));
+  assert.ok(await page.isHidden("#connect-headers"));
+  assert.ok(history.every(row => row.method === "GET"));
+});
+
+test("removing rows and switching back to normal never sends stale header values", async t => {
+  const { page, history } = await fixture(t);
+  await openWithHeaders(page);
+  await fillExample(page);
+  await page.locator(".header-row button").first().click();
+  assert.equal(await page.inputValue(".header-key"), "CF-Access-Client-Secret");
+  await page.check("#mode-normal");
+  assert.equal(await page.locator(".header-row").count(), 0);
+  await page.click("#connect-submit");
+  await page.locator(".item-check").waitFor();
+  const created = history.find(row => row.route === "mcp-servers" && row.method === "POST");
+  assert.equal(created.value.connection.secret, "private-test-origin+/=");
+  assert.ok(!Object.hasOwn(created.value.connection, "extra_headers"));
+});
+
+test("header mode rejects duplicate, reserved and malformed keys before saving", async t => {
+  const { page, history } = await fixture(t);
+  await openWithHeaders(page);
+  await page.fill("#connect-secret", "private-test");
+  await fillHeader(page, "X-App", "private-test-first");
+  await page.click("#add-header");
+  for (const [key, text] of [["x-app", "重复"], ["Host", "保留"], ["Authorization", "保留"],
+    ["MCP-Session-Id", "保留"], ["Content_Length", "保留"], ["invalid key", "格式"]]) {
+    await fillHeader(page, key, "private-test-second", 1);
+    await page.click("#connect-submit");
+    await page.locator("#server-connect .error").filter({ hasText: text }).waitFor();
+    assert.doesNotMatch(await page.innerText("#server-connect"), /private-test/);
+  }
+  assert.ok(history.every(row => row.method === "GET"));
+  await fillHeader(page, "X-Tenant", "key private-test-second", 1);
+  await page.click("#connect-submit");
+  await page.locator(".item-check").waitFor();
+  const created = history.find(row => row.route === "mcp-servers" && row.method === "POST");
+  assert.deepEqual(created.value.connection.extra_headers, { "X-App": "private-test-first", "X-Tenant": "key private-test-second" });
+});
+
+test("header rotation offers the existing keys with blank values and keeps impact requests credential-free", async t => {
+  const { page, history } = await fixture(t, { jobError: "AUTH_FAILED" });
+  await openWithHeaders(page);
+  await fillExample(page);
+  await page.click("#connect-submit");
+  await page.locator("#server-view .error").filter({ hasText: "认证失败" }).waitFor();
+  await button(page, "#server-detail", "更新凭据").click();
+  await page.click("#server-proceed");
+  assert.ok(await page.isChecked("#mode-headers"));
+  assert.deepEqual(await page.locator(".header-key").evaluateAll(nodes => nodes.map(n => n.value)), Object.keys(exampleHeaders));
+  assert.ok(await page.locator(".header-value").evaluateAll(nodes => nodes.every(el => !el.value)));
+  await page.check("#mode-normal");
+  assert.match(await page.innerText("#headers-warning"), /移除/);
+  await page.check("#mode-headers");
+  await page.fill("#connect-secret", "private-test-origin-new");
+  await page.locator(".header-value").first().fill("private-test-id-new");
+  await page.locator(".header-value").last().fill("private-test-edge-new");
+  await page.click("#connect-submit");
+  await page.locator("#server-view .error").filter({ hasText: "认证失败" }).waitFor();
+  const updated = history.find(row => row.method === "PUT");
+  assert.deepEqual(updated.value, { endpoint: custom.endpoint, auth_type: "bearer", secret: "private-test-origin-new",
+    extra_headers: { "CF-Access-Client-Id": "private-test-id-new", "CF-Access-Client-Secret": "private-test-edge-new" } });
+  assert.doesNotMatch(JSON.stringify(history.filter(row => row.route.endsWith("/impact"))), /private-test/);
+});
+
+test("custom OAuth keeps an explicit scope and cannot use a foreign authorization origin", async t => {
+  const { page, history } = await fixture(t);
+  await page.click('[data-provider="custom"]');
+  await page.fill("#connect-name", "报表查询");
+  await page.fill("#connect-endpoint", custom.endpoint);
+  await page.selectOption("#connect-auth", "oauth2");
+  await page.fill("#connect-scope", "reports:read");
+  await page.click("#connect-submit");
+  await page.locator("#server-connect .error").filter({ hasText: "授权网址" }).waitFor();
+  const writes = history.filter(row => row.method !== "GET");
+  assert.deepEqual(writes.map(row => row.route), ["mcp-oauth/start"]);
+  assert.deepEqual(writes[0].value.scopes, ["reports:read"]);
+  assert.equal(writes[0].value.endpoint, custom.endpoint);
 });
 
 test("custom HTTPS server connection, discovery, settings and stop/start require current conditions", async t => {

@@ -43,7 +43,7 @@ _DETAIL = """, s.endpoint, s.prefix, s.timeout_ms,s.auto_discover,s.interval_sec
       h.verified AND coalesce(h.last_checked_at>=clock_timestamp()-interval '5 minutes',false) AS verified,
       h.auth_blocked,h.catalog_ready,h.last_error_code,
       (SELECT source_key FROM tool_source WHERE server_id=s.id) source_key,
-      EXISTS(SELECT FROM mcp_server_secret WHERE server_id=s.id) credential_configured,
+      k.key_id,k.nonce,k.ciphertext,
       (SELECT id::text FROM mcp_job WHERE server_id=s.id AND status IN ('queued','running')) active_job_id
 """
 
@@ -56,9 +56,24 @@ def summary(row):
 
 
 async def detail(db, sid):
-    row = await one(db, _SUMMARY.format(fields=_DETAIL) + " WHERE s.id=%s", (sid,))
+    row = await one(db, _SUMMARY.format(fields=_DETAIL) +
+                    " LEFT JOIN mcp_server_secret k ON k.server_id=s.id WHERE s.id=%s", (sid,))
     if not row:
         raise missing()
+    # Keep the encrypted record out of the response. Only the private detail
+    # form needs the previous keys when replacing a connection.
+    encrypted = {k: row.pop(k) for k in ("key_id", "nonce", "ciphertext")}
+    row["credential_configured"] = encrypted["key_id"] is not None
+    row["extra_header_names"] = []
+    if row["credential_configured"]:
+        try:
+            credential = security.credential({**row, **encrypted})
+        except GatewayError:
+            # An unavailable key must not prevent the operator from replacing it.
+            row["extra_header_names"] = None
+        else:
+            if isinstance(credential, dict):
+                row["extra_header_names"] = list(credential.get("extra_headers", {}))
     row["transport"] = "streamable_http"
     row["private_key_pattern"] = None  # Required nullable field in the v1 admin response.
     return summary(row)

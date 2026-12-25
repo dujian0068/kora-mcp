@@ -99,12 +99,6 @@
             </span>
             <span><strong>富途</strong><small>浏览器授权 · 只读行情</small></span><span aria-hidden="true">→</span>
           </button>
-          <button class="provider" data-provider="tushare">
-            <span class="provider-icon tushare" aria-hidden="true">
-              <svg viewBox="0 0 28 28"><ellipse cx="14" cy="7" rx="9" ry="4"/><path d="M5 7v14a9 4 0 0 0 18 0V7M5 14a9 4 0 0 0 18 0"/></svg>
-            </span>
-            <span><strong>Tushare</strong><small>粘贴 Token 或官方配置</small></span><span aria-hidden="true">→</span>
-          </button>
           <button class="provider" data-provider="custom">
             <span class="provider-icon" aria-hidden="true">
               <svg viewBox="0 0 28 28"><rect x="4" y="4" width="20" height="8" rx="2"/><rect x="4" y="16" width="20" height="8" rx="2"/><path d="M8 8h2M8 20h2"/></svg>
@@ -345,14 +339,25 @@
       <p id="connect-hint"></p>
       <div class="pair">
         <label>服务类型<select id="connect-provider">
-          <option value="futu">富途</option><option value="tushare">Tushare</option><option value="custom">自定义 MCP</option>
+          <option value="futu">富途</option><option value="custom">自定义 MCP</option>
         </select></label>
         <label>服务器名称<input id="connect-name" maxlength="128" placeholder="仅网关可见" required></label>
       </div>
       <label>服务地址<input id="connect-endpoint" required type="url" maxlength="2048" spellcheck="false" placeholder="https://example.com/mcp"></label>
+      <div id="connect-mode" role="radiogroup" aria-label="连接模式" hidden>
+        <span>连接模式</span>
+        <label class="check"><input type="radio" name="header-mode" id="mode-normal" value="normal" checked>普通</label>
+        <label class="check"><input type="radio" name="header-mode" id="mode-headers" value="headers">附加请求头</label>
+      </div>
       <label id="connect-method">认证方式<select id="connect-auth"></select></label>
       <label id="connect-scopes">申请权限<input id="connect-scope" placeholder="例如 documents:read，多个权限用空格分隔"></label>
-      <label id="credential-field"><span></span><input type="password" id="connect-secret" autocomplete="off" spellcheck="false"></label>
+      <label id="credential-field"><span>访问凭据</span><input type="password" id="connect-secret" autocomplete="off" spellcheck="false" placeholder="仅填写凭据，不含完整链接或配置"></label>
+      <div id="connect-headers" hidden>
+        <div class="server-heading"><strong>附加请求头</strong><button type="button" id="add-header" class="link">＋ 添加请求头</button></div>
+        <div id="header-rows"></div>
+        <p>最多 16 行。仅填写额外的请求头，主认证由网关自动发送。</p>
+      </div>
+      <p class="warning" id="headers-warning" hidden></p>
       <p id="connect-note" class="server-note"></p>
       <details id="connect-options">
         <summary>高级设置</summary>

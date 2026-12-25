@@ -18,24 +18,35 @@ from tests.support.gateway import offline_environment
 
 
 class ConnectTests(unittest.TestCase):
-    def test_paste_tushare_token_url_or_official_json(self):
-        url = "https://api.tushare.pro/mcp/?token=credential%2B%2F%3D"
-        raw = json.dumps({"mcpServers": {"tushareMcp": {"url": url}}}, indent=2)
-        for value in ("credential+/=", url, raw):
-            self.assertEqual(connect.tushare_token(value), "credential+/=")
-        with patch("sys.stdin", io.StringIO(raw)):
-            self.assertEqual(connect._secret(True, True), "credential+/=")
+    def test_header_bundle_cli_accepts_hidden_input_or_one_json_object(self):
+        payload = {"secret": "private-token", "extra_headers": {"X-Edge-Token": "private-edge", "X-User": "user-02"}}
+        with patch("sys.stdin", io.StringIO(json.dumps(payload))):
+            self.assertEqual(connect._with_headers("bearer", True), payload)
+        with patch("builtins.input", side_effect=["X-Edge-Token", "X-User", ""]), \
+                patch("getpass.getpass", side_effect=["private-token", "private-edge", "user-02"]) as read:
+            self.assertEqual(connect._with_headers("bearer", False), payload)
+        self.assertEqual(read.call_count, 3)
+        for raw in ('{"secret":"private-token"}', "private-token", '{"secret":"a","extra_headers":{"X":"a","X":"b"}}',
+                    json.dumps({**payload, "extra_headers": {"Host": "private-host"}}),
+                    json.dumps({**payload, "extra_headers": {"x-k": "private", "X-K": "duplicate"}})):
+            with patch("sys.stdin", io.StringIO(raw)), self.assertRaises(GatewayError) as error:
+                connect._with_headers("bearer", True)
+            self.assertNotIn("private", str(error.exception))
 
-    def test_pasted_config_never_selects_another_destination_or_exposes_token(self):
-        base = "https://api.tushare.pro/mcp/?token=credential"
-        for text in (base.replace("tushare.pro", "tushare.pro.example.org"), base.replace("https", "http"), base + "#",
-                     base + "&token=again", base + "&extra=1", base + "%2", base.replace("token=", "key="),
-                     '{"mcpServers":{"a":{"url":"credential"}}}',
-                     '{"mcpServers":{"a":{},"a":{}}}', '{"mcpServers":{"a":{"command":"credential"}}}',
-                     '{"mcpServers":{"a":{},"b":{}}}', "credential with spaces"):
-            with self.subTest(text=text), self.assertRaises(GatewayError) as error:
-                connect.tushare_token(text)
+    def test_custom_secret_accepts_only_the_credential(self):
+        with patch("sys.stdin", io.StringIO("credential+/=\n")):
+            self.assertEqual(connect._secret(True), "credential+/=")
+        for value in ("https://data.example.test/mcp?token=credential", "credential with spaces",
+                      json.dumps({"mcpServers": {"feed": {"url": "credential"}}}, separators=(",", ":")),
+                      "a" * 4097):
+            with self.subTest(value=value), patch("sys.stdin", io.StringIO(value)), self.assertRaises(GatewayError) as error:
+                connect._secret(True)
             self.assertNotIn("credential", str(error.exception))
+
+    def test_removed_preset_is_not_a_cli_target(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            main(["connect", "tushare"])
+        self.assertEqual(error.exception.code, 2)
 
     def test_loopback_validation_and_callback_replay_parameters(self):
         uri = "/oauth/callback?code=abc&state=login"
@@ -48,14 +59,14 @@ class ConnectTests(unittest.TestCase):
 
     def test_admin_transport_requires_operator_token_and_local_or_tls_url(self):
         with offline_environment(), redirect_stderr(io.StringIO()) as output:
-            self.assertEqual(main(["connect", "tushare"]), 1)
+            self.assertEqual(main(["connect", "futu"]), 1)
         self.assertIn("UNAUTHORIZED", output.getvalue())
         for url in ("http://api.example.test/admin/v1", "http://127.0.0.1:8765/?a=b", "https://bad@x.test"):
             with offline_environment(MCP_ADMIN_URL=url, MCP_ADMIN_TOKEN="credential"), self.assertRaises(GatewayError):
                 connect._admin()
 
     def test_subcommands_reach_privileged_client_without_database_password(self):
-        for args in (["connect", "futu"], ["connect", "tushare", "--auth", "oauth2"],
+        for args in (["connect", "futu"], ["connect", "custom", "--auth", "oauth2"],
                      ["upstream", "list"], ["connect", "custom", "--auth", "bearer"]):
             with offline_environment(), patch.object(connect, "connect", return_value={}) as run, patch("sys.stdout"):
                 self.assertEqual(main(args), 0)

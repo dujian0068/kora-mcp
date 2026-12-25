@@ -27,7 +27,8 @@ class GatewayAuthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.json()["redirect_uri"], "http://127.0.0.1:8765/oauth/callback")
             profiles = result.json()["profiles"]
             self.assertEqual(profiles["futu"]["scopes"], ["quote:read"])
-            self.assertEqual(profiles["tushare"]["endpoint"], "https://api.tushare.pro/mcp/")
+            self.assertEqual(set(profiles), {"futu"})
+            self.assertEqual(profiles["futu"]["endpoint"], "https://mcp.futunn.com/mcp")
             self.assertNotIn("operator", result.text)
             self.assertNotIn("?token=", result.text)
             self.assertEqual((await client.get(path + "?endpoint=x", headers=headers)).status_code, 400)

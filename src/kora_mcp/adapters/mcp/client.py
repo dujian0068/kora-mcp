@@ -85,6 +85,7 @@ class Exchange:
         self.server = server
         self.protected = security.sensitive_values(credential)
         self.credential = credential["access_token"] if isinstance(credential, dict) else credential
+        self.extra_headers = credential.get("extra_headers", {}) if isinstance(credential, dict) else {}
         self.guard = guard
         self.auth_failure = None
         self.failure = None
@@ -103,6 +104,11 @@ class Exchange:
         if not await self.guard():
             self.failure = "TOOL_UNAVAILABLE"
             raise fault(self.failure)
+        # Only attach extra credentials to the exact, approved MCP destination.
+        if self.extra_headers:
+            if any(key in request.headers for key in self.extra_headers):
+                raise fault("TARGET_DENIED")
+            request.headers.update(self.extra_headers)
         await diagnostics.request_started(request)
         if request.extensions.get("kora_method") == "tools/call":
             # Beyond the final guard, the peer may have executed the operation.

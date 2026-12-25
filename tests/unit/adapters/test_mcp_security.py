@@ -43,6 +43,25 @@ class SecurityTests(unittest.IsolatedAsyncioTestCase):
                 security.decrypt({**row, **edit})
             self.assertEqual(caught.exception.code, "KEY_UNAVAILABLE")
 
+    def test_extra_headers_remain_bound_and_valid_after_reencryption(self):
+        row = {"id": uuid4(), "endpoint": "https://a.example.test/mcp", "auth_type": "api_key"}
+
+        def store(value):
+            key, nonce, data = security.encrypt(row, value)
+            return dict(row, key_id=key, nonce=nonce, ciphertext=data)
+
+        # A legal legacy static value may itself look like JSON.
+        scalar = '{"access_token":"static","extra_headers":{"X-K":"not-a-header"}}'
+        self.assertEqual(security.credential(store(scalar)), scalar)
+        secret = {"access_token": "test-key", "extra_headers": {"X-Region": "fake-region"}}
+        reencrypted = store(security.decrypt(store(secret)))
+        self.assertEqual(security.credential(reencrypted), secret)
+        for bad in (dict(reencrypted, auth_type="bearer"), store({**secret, "extra_headers": {"Host": "other"}}),
+                    store({**secret, "extra_headers": None}), store({**secret, "access_token": "bad\nkey"})):
+            with self.assertRaises(GatewayError) as caught:
+                security.credential(bad)
+            self.assertEqual(caught.exception.code, "KEY_UNAVAILABLE")
+
     def test_canonical_url_and_policy_do_not_allow_ambiguous_endpoints(self):
         self.assertEqual(security.canonical("HTTPS://A.Example.test:443/Mcp"), "https://a.example.test/Mcp")
         self.assertEqual(security.canonical("https://bücher.example.test"), "https://xn--bcher-kva.example.test/")
@@ -62,11 +81,11 @@ class SecurityTests(unittest.IsolatedAsyncioTestCase):
                        '{"public_https":true,"rules":[{}]}', '{"public_https":true,"extra":true}'):
             with self.subTest(policy=policy), patch.dict(os.environ, MCP_UPSTREAM_TARGETS=policy), \
                     self.assertRaises(GatewayError) as rejected:
-                security.check_host("https://mcp.tavily.com/mcp/")
+                security.check_host("https://mcp.example.org/mcp/")
             self.assertEqual(rejected.exception.code, "TARGET_DENIED")
 
         with patch.dict(os.environ, MCP_UPSTREAM_TARGETS='{"public_https":true}'):
-            for host, port in (("mcp.tavily.com", 443), ("mcp.exa.ai", 8443), ("8.8.8.8", 12345)):
+            for host, port in (("mcp.example.org", 443), ("api.example.net", 8443), ("8.8.8.8", 12345)):
                 self.assertEqual(security.check_host(f"https://{host}:{port}/mcp"), (host, port))
             for url in ("http://public.example/mcp", "https://user@public.example", "https://public.example:0",
                         "https://public.example:65536/mcp", "https://127.0.0.1", "https://[::ffff:127.0.0.1]",

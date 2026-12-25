@@ -22,7 +22,8 @@ class AdminPageTests(unittest.IsolatedAsyncioTestCase):
             response = await client.get(path, headers=ADMIN)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertEqual(response.json()["profiles"]["tushare"]["auth_type"], "query_token")
+            self.assertEqual(set(response.json()["profiles"]), {"futu"})
+            self.assertEqual(response.json()["profiles"]["futu"]["auth_type"], "oauth2")
 
     async def test_local_handler_picker_paginates_disabled_drafts_without_registry_or_tool_execution(self):
         self.enterContext(offline_environment(MCP_ADMIN_TOKEN="deployer"))
@@ -98,7 +99,7 @@ class AdminPageTests(unittest.IsolatedAsyncioTestCase):
                          "catalog.js", "openapi.js", "mcp-refresh.js", "config-form.js", "form-fields.js",
                          "form-rows.js", "editor.css", "tool-test.js", "test-arguments.js", "tool-test.css",
                          "servers.css", "servers.js", "server-ui.js", "tool-filters.js", "failures.js",
-                         "server-catalog.js", "server-connect.js", "oauth-callback.js"):
+                         "server-catalog.js", "server-connect.js", "server-headers.js", "oauth-callback.js"):
                 with self.subTest(asset=name):
                     response = await client.get(page.url.join(name))
                     self.assertEqual(response.status_code, 200)
