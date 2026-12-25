@@ -1,4 +1,4 @@
-import { $, toolKey } from "./admin-ui.js";
+import { $, toolKey, validateKey } from "./admin-ui.js";
 import { parseJSON, parseObject } from "./config-json.js";
 import { argumentTable } from "./test-arguments.js";
 import { diagnosticText } from "./failures.js";
@@ -32,7 +32,37 @@ export function setupToolTest({ api, toolConditions }) {
   const output = $("#test-output"), copy = $("#test-copy"), raw = $("#test-raw");
   const request = $("#test-request"), empty = $("#test-empty");
   const diagnostic = $("#test-diagnostic");
-  let record, table, pending, original, formatted;
+  let record, table, pending, groupCheck, original, formatted;
+
+  function availability(reason) {
+    run.disabled = !!reason;
+    note.classList.toggle("warning", !!reason);
+    note.textContent = reason || "按已保存的配置真实调用，未保存的修改不参与测试。" +
+      (record.config.kind === "local" ? "" : "可能消耗上游额度。");
+  }
+
+  async function checkGroup() {
+    groupCheck?.abort();
+    const blocked = unavailable(record);
+    if (blocked) return availability(blocked);
+    // The filter list may be stale and the editor may contain an unsaved move.
+    const group = record.config.group_name;
+    groupCheck = new AbortController();
+    const { signal } = groupCheck;
+    run.disabled = true;
+    note.classList.remove("warning");
+    note.textContent = "正在检查分组状态…";
+    try {
+      const { data } = await api("groups/" + validateKey(group), { signal });
+      if (signal.aborted) return;
+      if (data.group_name !== group || typeof data.config?.enabled !== "boolean") {
+        throw Error("分组状态无效");
+      }
+      availability(data.config.enabled ? "" : "分组「" + group + "」已停用。请启用分组后重新打开测试面板。");
+    } catch {
+      if (!signal.aborted) availability("无法确认分组「" + group + "」的状态，请重新打开测试面板重试。");
+    }
+  }
 
   function clear() {
     original = formatted = "";
@@ -89,11 +119,6 @@ export function setupToolTest({ api, toolConditions }) {
     table = argumentTable(record.config.input_schema || {}, fields);
     $("#test-count").textContent = table.size;
     $("#test-name").textContent = record.name;
-    const blocked = unavailable(record);
-    run.disabled = !!blocked;
-    note.classList.toggle("warning", !!blocked);
-    note.textContent = blocked || "按已保存的配置真实调用，未保存的修改不参与测试。" +
-      (record.config.kind === "local" ? "" : "可能消耗上游额度。");
     json.value = "{}";
     showJSON(false);
     lock(false);
@@ -101,6 +126,7 @@ export function setupToolTest({ api, toolConditions }) {
   }
 
   function hide() {
+    groupCheck?.abort();
     cancel();
     panel.hidden = true;
     editor.classList.remove("testing");
@@ -109,6 +135,7 @@ export function setupToolTest({ api, toolConditions }) {
   function show() {
     if (!record) return;
     if (!table) init();
+    checkGroup();
     panel.hidden = false;
     toggle.setAttribute("aria-expanded", "true");
     editor.classList.add("testing");
@@ -203,6 +230,7 @@ export function setupToolTest({ api, toolConditions }) {
       output.textContent = exc.name === "TimeoutError" || exc instanceof TypeError
         ? "未收到完整响应，请检查连接并核对上游状态。" : exc.message;
       output.hidden = false;
+      if (exc.status === 409 && exc.code === "TOOL_UNAVAILABLE") checkGroup();
     } finally {
       if (pending === attempt) {
         pending = null;

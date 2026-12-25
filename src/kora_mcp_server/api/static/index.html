@@ -189,7 +189,7 @@
         <button type="button" class="plain" id="test-hide">收起测试</button>
       </div>
       <div class="test-scroll">
-        <p id="test-note"></p>
+        <p id="test-note" role="status"></p>
         <div class="test-bar">
           <h3>输入参数 <span id="test-count"></span></h3>
           <div class="test-modes" role="group" aria-label="测试参数格式">
@@ -202,7 +202,7 @@
         <p id="test-error" role="alert"></p>
         <div class="test-controls">
           <button type="button" id="test-reset" class="plain">重置</button>
-          <button type="button" id="test-run" class="primary">运行测试</button>
+          <button type="button" id="test-run" class="primary" aria-describedby="test-note" disabled>运行测试</button>
           <button type="button" id="test-stop" hidden>停止等待</button>
         </div>
         <section id="test-results" aria-labelledby="test-results-title">

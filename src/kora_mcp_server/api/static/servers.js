@@ -10,6 +10,20 @@ function badge(server) {
   return element("span", healthLabels[server.health] || "未知", "badge " + (ok ? "active" : "warning"));
 }
 
+function connectionProblem(server, credentialAction) {
+  const code = server.last_error_code;
+  if (code && code !== "AUTH_FAILED" && code !== "FORBIDDEN") return explain(code);
+  if (!server.auth_blocked && !code) return "";
+  // A successful probe leaves the route blocked until a complete discovery.
+  if (!code && server.health === "healthy") {
+    return server.enabled ? "连接测试通过。请点击「重新发现」恢复工具调用。"
+      : "连接测试通过。请启用服务器并等待工具发现完成。";
+  }
+  const reason = code === "FORBIDDEN" ? "上游拒绝访问，请核对账号权限和授权范围。" : "认证失败。";
+  const next = server.enabled ? "请先停用服务器，再点击" : "请点击";
+  return reason + next + "「" + credentialAction + "」。连接测试通过后，启用服务器并完成工具发现。";
+}
+
 function serverRow(row, open) {
   const card = element("div", undefined, "server-row");
   const heading = element("div");
@@ -73,9 +87,9 @@ export function setupServers({ api, readPage, main, showPage, testPublished }) {
       element("p", authLabels[s.auth_type] + " · " + (s.credential_configured ? "凭据已加密" : "缺少凭据") +
         " · 发现 " + s.discovered_count + " · 已发布 " + s.registered_count + " · 上次发现 " + displayTime(s.last_discovered_at)));
     if (s.extra_header_names?.length) box.append(element("p", "附加请求头 · " + s.extra_header_names.join("、")));
-    if (s.last_error_code || s.auth_blocked) box.append(element("p", s.auth_blocked
-      ? "授权不可用。请停用服务器后重新授权或更新凭据，再启用并完成发现。"
-      : explain(s.last_error_code), "problem-text"));
+    const credentialAction = s.auth_type === "oauth2" ? "重新授权" : "更新凭据";
+    const problem = connectionProblem(s, credentialAction);
+    if (problem) box.append(element("p", problem, "problem-text"));
     if (s.active_job_id) box.append(element("p", "有任务正在执行，可查看任务记录或刷新状态。", "warning"));
     const actions = element("div", undefined, "server-buttons");
     const kind = Object.keys(config.profiles).find(k => config.profiles[k].endpoint === s.endpoint) || "custom";
@@ -91,7 +105,7 @@ export function setupServers({ api, readPage, main, showPage, testPublished }) {
       action("停用", () => impact(s, "disable"));
     } else {
       action("启用", () => impact(s, "enable"), true, busy);
-      action(s.auth_type === "oauth2" ? "重新授权" : "更新凭据", () => impact(s, "connection", kind), false, busy);
+      action(credentialAction, () => impact(s, "connection", kind), false, busy);
     }
     action("设置", () => connect(config, kind, s, "settings"), false, busy);
     action("刷新", () => work(view, () => refresh(s.id, true)));

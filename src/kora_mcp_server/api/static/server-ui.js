@@ -8,7 +8,7 @@ export const healthLabels = {
   unreachable: "无法连接", protocol_error: "协议异常",
 };
 const errors = {
-  AUTH_FAILED: "认证失败，请检查凭据或重新授权。", FORBIDDEN: "上游拒绝访问，请检查账号权限与授权范围。",
+  AUTH_FAILED: "认证失败，请核对上游认证配置。", FORBIDDEN: "上游拒绝访问，请检查账号权限与授权范围。",
   UNREACHABLE: "无法连接上游，请核对网络和服务状态。", TIMEOUT: "连接超时，请检查网络或调整超时时间。",
   TARGET_DENIED: "目标地址未通过检查。请核对 HTTPS 地址、DNS 解析结果与出站配置。内网服务需要单独放行。",
   TLS_FAILED: "上游证书验证失败，请检查证书和信任配置。", KEY_UNAVAILABLE: "网关凭据密钥不可用，请检查部署配置。",

@@ -21,6 +21,9 @@ async function fixture(t, opts = {}) {
   const page = await consolePage(t, (req, url) => {
     if (url === api) return { json: { items: [{ ...record, ...config }], next_cursor: null } };
     if (url === path && req.method() === "GET") return { headers: { ETag: '"tool"' }, json: { ...record, config } };
+    if (url === "/admin/v1/groups/" + config.group_name && req.method() === "GET") {
+      return opts.group ?? { json: { group_name: config.group_name, config: { enabled: true } } };
+    }
     if (url === path + "/test" && req.method() === "POST") {
       calls.push(req);
       return opts.answer ?? response('{"text":"Python 官方文档\\nhttps://docs.python.org/"}');
@@ -155,6 +158,84 @@ test("disabled, write and blocked managed tools show their reason and cannot be 
   }
 });
 
+test("list and detail check the saved group on each opening without changing the tool or draft", async t => {
+  const opts = { group: { json: { group_name: "search", config: { enabled: false } } } };
+  const { page, calls } = await fixture(t, opts);
+  await page.click(".test-action");
+  const note = page.locator("#test-note");
+  await note.filter({ hasText: /search.*已停用/ }).waitFor();
+  assert.ok(await page.isDisabled("#test-run"));
+  assert.ok(await page.getByLabel("启用工具", { exact: true }).isChecked());
+  await page.click("#test-reset");
+  assert.ok(await page.isDisabled("#test-run"));
+  await page.click("#editor [data-close]");
+
+  await page.click("tbody .name");
+  await page.locator('#edit-body [aria-label="所属分组"]').fill("unsaved");
+  await page.click("#test-toggle");
+  await note.filter({ hasText: /search.*已停用/ }).waitFor();
+  assert.ok(await page.isDisabled("#test-run"));
+  await arg(page, "query").fill("demo");
+  await arg(page, "objective").fill("docs");
+  assert.equal(calls.length, 0);
+  await page.click("#test-hide");
+  opts.group.json.config.enabled = true;
+  await page.click("#test-toggle");
+  await page.click("#test-run");
+  await page.locator("#test-state.test-ok").waitFor();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].postDataJSON(), { arguments: { query: "demo", objective: "docs" } });
+});
+
+test("an unconfirmed group keeps testing disabled and closing cancels a pending check", async t => {
+  const opts = { group: { status: 503, json: { message: "不可用" } } };
+  const { page, calls } = await fixture(t, opts);
+  await page.click(".test-action");
+  const note = page.locator("#test-note");
+  await note.filter({ hasText: /无法确认.*search/ }).waitFor();
+  assert.ok(await page.isDisabled("#test-run"));
+  await page.click("#test-hide");
+  opts.group = { json: { group_name: "other", config: { enabled: true } } };
+  await page.click("#test-toggle");
+  await note.filter({ hasText: /无法确认.*search/ }).waitFor();
+  assert.ok(await page.isDisabled("#test-run"));
+  await page.click("#test-hide");
+
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  t.after(release);
+  await page.route("**/groups/search", async route => {
+    await held;
+    await route.fulfill({ json: { group_name: "search", config: { enabled: true } } }).catch(() => {});
+  }, { times: 1 });
+  const check = page.waitForRequest("**/groups/search");
+  await page.click("#test-toggle");
+  await check;
+  assert.ok(await page.isDisabled("#test-run"));
+  await page.click("#test-hide");
+  opts.group = { json: { group_name: "search", config: { enabled: false } } };
+  await page.click("#test-toggle");
+  await note.filter({ hasText: /search.*已停用/ }).waitFor();
+  release();
+  await page.waitForLoadState("networkidle");
+  assert.ok(await page.isDisabled("#test-run"));
+  assert.equal(calls.length, 0);
+});
+
+test("a group disabled after the panel opened still blocks the submitted request", async t => {
+  const opts = { config: { input_schema: { type: "object" } } };
+  const { page, calls } = await fixture(t, opts);
+  await page.click(".test-action");
+  await page.locator("#test-run:enabled").waitFor();
+  opts.group = { json: { group_name: "search", config: { enabled: false } } };
+  opts.answer = { status: 409, json: { code: "TOOL_UNAVAILABLE", message: "检查分组状态", request_id: "late" } };
+  await page.click("#test-run");
+  await page.locator("#test-output").filter({ hasText: /检查分组状态.*late/ }).waitFor();
+  await page.locator("#test-note").filter({ hasText: /search.*已停用/ }).waitFor();
+  assert.ok(await page.isDisabled("#test-run"));
+  assert.equal(calls.length, 1);
+});
+
 test("cancel stops waiting, prevents duplicate runs and ignores late responses", async t => {
   const { page, calls } = await fixture(t, { config: { input_schema: { type: "object" } } });
   let unblock;
@@ -167,7 +248,7 @@ test("cancel stops waiting, prevents duplicate runs and ignores late responses",
     await route.fulfill(response('{"text":"late"}')).catch(() => {});
   }, { times: 1 });
   await page.click(".test-action");
-  await page.locator("#tool-test").waitFor();
+  await page.locator("#test-run:enabled").waitFor();
   const first = page.waitForRequest("**/tools/*/test");
   await page.locator("#test-run").evaluate(b => { b.click(); b.click(); });
   await first;

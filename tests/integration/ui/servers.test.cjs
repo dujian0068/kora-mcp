@@ -70,7 +70,12 @@ async function fixture(t, opts = {}) {
     if (route === base + "/connection") return { json: server };
     const job = { server_id: sid, id: uuid(7), kind: "probe", status: opts.jobError ? "failed" : "succeeded",
       error_code: opts.jobError || null, trigger_kind: "manual" };
-    if (route === "mcp-jobs/" + uuid(7)) return { json: job };
+    if (route === "mcp-jobs/" + uuid(7)) {
+      if (opts.jobError === "AUTH_FAILED") {
+        Object.assign(server, { auth_blocked: true, health: "auth_failed", last_error_code: opts.jobError });
+      }
+      return { json: job };
+    }
     if (route === "mcp-jobs/" + uuid(8)) return { json: { ...job, id: uuid(8), tool_count: 1, kind: "discover" } };
     if (route === "mcp-jobs") return ok([job]);
     if (route === "mcp-items" && opts.futu) {
@@ -94,6 +99,9 @@ async function fixture(t, opts = {}) {
       return { json: detail };
     }
     if (route === "groups") return ok((opts.groups || ["market"]).map(group_name => ({ group_name, config: { enabled: true } })));
+    if (method === "GET" && route === "groups/market") {
+      return { json: { group_name: "market", config: { enabled: !opts.groupDisabled } } };
+    }
     if (method === "PUT" && ["groups/quotes", "groups/MARKETFEED_data"].includes(route)) {
       return { status: 201, json: { group_name: route.split("/")[1], config: value } };
     }
@@ -132,7 +140,7 @@ async function fixture(t, opts = {}) {
     assert.ok(history.every(row => row.headers.authorization === "Bearer temp-admin"));
     assert.ok(history.every(row => !row.url.includes("private-test") && !row.url.includes("code=")));
   });
-  return { page, history, tag, item, entries };
+  return { page, history, tag, item, entries, server };
 }
 
 async function fillCustom(page, value) {
@@ -188,7 +196,7 @@ test("custom query token is sent separately, discovery and publication keep revi
 });
 
 test("published server items can be tested from the list and from the tool detail", async t => {
-  const opts = { created: true, testing: true };
+  const opts = { created: true, testing: true, groupDisabled: true };
   const { page, history, item, tag } = await fixture(t, opts);
   item.status = "current";
   item.published = { name: "market_daily", group_name: "market", tool_id: tid, tool_etag: tag,
@@ -198,7 +206,10 @@ test("published server items can be tested from the list and from the tool detai
   await page.locator("#tool-test").waitFor();
   assert.equal(await page.innerText("#test-name"), "market_daily");
   assert.ok(await page.isHidden("#edit-form button[type=submit]"));
+  await page.locator("#test-note").filter({ hasText: /market.*已停用/ }).waitFor();
+  assert.ok(await page.isDisabled("#test-run"));
   await page.click("#edit-form [data-close]");
+  opts.groupDisabled = false;
   await button(page, "#server-entries", "查看").click();
   await button(page, "#server-review", "测试").click();
   await page.locator("#test-fields").getByLabel("symbol").fill("XYZ");
@@ -434,6 +445,10 @@ test("probe failure leaves a saved disabled server, permits replacing credential
   const { page, history, tag } = await fixture(t, { jobError: "AUTH_FAILED" });
   await fillCustom(page, "private-test");
   await page.locator("#server-view .error").filter({ hasText: "认证失败" }).waitFor();
+  const problem = page.locator("#server-detail .problem-text");
+  assert.match(await problem.innerText(), /更新凭据/);
+  assert.doesNotMatch(await problem.innerText(), /停用|重新授权/);
+  assert.doesNotMatch(await page.innerText("#server-view .server-message"), /停用|重新授权/);
   assert.equal(history.filter(r => r.route.endsWith("/enabled")).length, 0);
   await page.click("#jobs-tab");
   await page.locator("#server-entries").getByText("失败", { exact: true }).waitFor();
@@ -442,11 +457,35 @@ test("probe failure leaves a saved disabled server, permits replacing credential
   await page.fill("#connect-secret", "private-test-new");
   await page.click("#connect-submit");
   await page.locator("#server-view .error").filter({ hasText: "认证失败" }).waitFor();
+  assert.doesNotMatch(await problem.innerText(), /停用|重新授权/);
   const put = history.find(r => r.method === "PUT");
   assert.equal(put.headers["x-impact-token"], "proof");
   assert.equal(put.headers["if-match"], tag);
   assert.equal(put.value.secret, "private-test-new");
   assert.equal(history.filter(r => r.route === "mcp-servers" && r.method === "POST").length, 1);
+});
+
+test("authentication recovery follows the current server switch, credential type and successful probe", async t => {
+  for (const futu of [false, true]) {
+    const { page, server } = await fixture(t, { created: true, futu });
+    const action = futu ? "重新授权" : "更新凭据";
+    Object.assign(server, { auth_blocked: true, health: "auth_failed", last_error_code: "AUTH_FAILED" });
+    await page.click(".server-row .name");
+    const problem = page.locator("#server-detail .problem-text");
+    assert.match(await problem.innerText(), new RegExp("停用.*" + action));
+    assert.equal(await button(page, "#server-detail", action).count(), 0);
+    await button(page, "#server-detail", "停用").click();
+    await page.click("#server-proceed");
+    await button(page, "#server-detail", action).waitFor();
+    assert.ok((await problem.innerText()).includes(action));
+    assert.doesNotMatch(await problem.innerText(), futu ? /停用|更新凭据/ : /停用|重新授权/);
+
+    // A successful probe does not clear the authentication block until a full discovery.
+    Object.assign(server, { health: "healthy", last_error_code: null, verified: true });
+    await button(page, "#server-detail", "刷新").click();
+    await problem.filter({ hasText: /^连接测试通过。请启用/ }).waitFor();
+    assert.doesNotMatch(await problem.innerText(), /停用|更新凭据|重新授权/);
+  }
 });
 
 async function fakeLogin(page, answer) {
