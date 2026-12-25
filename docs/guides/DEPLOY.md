@@ -1,5 +1,7 @@
 # kora-mcp 网关部署与验收
 
+[首次运行](../../README.md#快速开始) · [配置参考](CONFIGURATION.md) · [排障指南](TROUBLESHOOTING.md)
+
 **客户端和管理员分别认证。** 客户端访问协议、批查与公开工具目录时使用 `MCP_TOKEN`，网关私有管理使用 `MCP_ADMIN_TOKEN`。非回环监听必须设置客户端令牌。详见[接入边界](CLIENT.md)。
 
 **升级已有网关**　请先备份注册库、部署环境与密钥，按 [1.5.0 升级步骤](../1.5.0/OPERATIONS.md)盘点旧 MCP 来源。停旧实例后，用迁移账户执行 `init-db --provision-runtime`，应用 [004](../../src/kora_mcp_store/migrations/004_tool_identity.sql)、[005](../../src/kora_mcp_store/migrations/005_mcp_servers.sql)、[006](../../src/kora_mcp_store/migrations/006_upstream_auth.sql)、[007](../../src/kora_mcp_store/migrations/007_withdraw_tool.sql) 和 [008](../../src/kora_mcp_store/migrations/008_inherit_timeout.sql) 并刷新运行账户授权。Compose 的 `migrate` 会执行该步骤。首次回填 UUID 会持有表锁，建议安排维护窗口。旧程序不能直接复用已接管来源的新库。
@@ -16,7 +18,7 @@
 **上线限制**
 
 - 有权访问公开工具目录的客户端可以控制工具的全局开关。仅向受信客户端开放该目录。只需执行工具的内网监听可以只放行 `/mcp` 和 `/agent/v1/tools/resolve`。
-- **暂缓接入真实写操作。** 当前有些无效的输出 Schema 引用能通过登记和预检。若 `$ref` 在同一对象上自引用或互相循环，上游可能已经执行，网关才返回 `OUTPUT_INVALID`。试用时优先使用简单、明确的输出字段，只允许只读上游。遇到超时或结果校验失败，先核对上游记录，避免自动重放。
+- **仅分派明确声明为只读的工具。** 写入工具可以登记和启停，无法通过 MCP 执行或在线测试。管理员仍须核实上游的实际行为。若 `$ref` 在同一对象上自引用或互相循环，上游可能已经执行，网关才返回 `OUTPUT_INVALID`。试用时优先使用简单、明确的输出字段，只允许只读上游。遇到超时或结果校验失败，先核对上游记录，避免自动重放。
 
 以下命令在 `kora-mcp` 项目根目录下执行。两种部署方式任选一种。文中的 `127.0.0.1:8765` 指网关宿主机的默认访问地址。
 
@@ -42,10 +44,10 @@ PY
 | --- | --- | --- |
 | `POSTGRES_PASSWORD` | 首次创建注册库所有者 `gateway`，之后供迁移使用 | 数据库和迁移任务 |
 | `MCP_RUNTIME_PASSWORD` | 配置受限账户 `kora_mcp_runtime`，网关通过 `PGPASSWORD` 使用 | 迁移任务与网关 |
-| `MCP_TOKEN` | 访问 `/mcp` 和批量校验接口 | 网关和受信任的 Agent |
+| `MCP_TOKEN` | 访问 `/mcp`、批查及公开工具目录，含全局启停 | 网关和受信任的 Agent |
 | `MCP_ADMIN_TOKEN` | 维护来源、分组和工具 | 网关和部署管理员 |
 
-四个值分开保存。无需管理功能时可留空 `MCP_ADMIN_TOKEN`，管理 API 会返回 `403 ADMIN_DISABLED`。避免在同一终端保留其他环境的同名变量。调整宿主机端口时，在 `.env` 写入 `MCP_PUBLISHED_PORT=8766`，同步修改宿主机和 Kora 的访问地址，容器内仍用 8765。
+四个值分开保存。无需私有管理功能时可留空 `MCP_ADMIN_TOKEN`。此时私有管理接口关闭，业务身份仍能访问公开目录及其全局开关。避免在同一终端保留其他环境的同名变量。调整宿主机端口时，在 `.env` 写入 `MCP_PUBLISHED_PORT=8766`，同步修改宿主机和 Kora 的访问地址，容器内仍用 8765。
 
 ### 1.2 启动并确认三个服务的状态
 
@@ -100,7 +102,7 @@ export MCP_PORT=8765
 
 常驻服务应以普通用户运行，工作目录设为项目根目录，启动命令使用虚拟环境中 Python 的绝对路径。停机发送 `SIGTERM`，给进程留出在途调用和资源清理时间。只启动进程而未配置注册库时，初始化与 ping 仍可用，`/readyz` 会返回 503。
 
-## 3. 从网关到 Kora 逐步验收
+## 3. 从进程到工具调用逐步验收
 
 ### 3.1 在网关宿主机检查进程与注册库
 
@@ -137,17 +139,30 @@ TOOL_ID='替换为计算器 UUID'
 
 ### 3.3 从客户端网络实际调用计算器
 
-使用装有 Kora 和 MCP SDK 的 Python 环境运行 `python examples/kora_client.py`。示例使用默认 MCP 会话发现并按名称调用 `calculator`，无需配置工具 UUID，预期结果为 `20.00`。也可按 [MCP 调用示例](MCP.md#call)发送请求。依次核对 HTTP 状态、JSON-RPC 顶层错误与 `result.isError`。
+先按[完整调用示例](../../README.md#2-验证一次完整调用)用 SDK 验证网关，再从实际客户端网络验证同一工具。没有导入示例的实例选择一个已发布的只读工具，先用管理页核对参数。
+
+若需额外验证 Kora 集成，使用装有 Kora 和 MCP SDK 的 Python 环境运行 `python examples/kora_client.py`。示例使用默认 MCP 会话发现并按名称调用 `calculator`，无需配置工具 UUID，预期结果为 `20.00`。也可按 [MCP 调用示例](MCP.md#call)发送请求。依次核对 HTTP 状态、JSON-RPC 顶层错误与 `result.isError`。
 
 #### Mac 单进程部署
 
-在 `~/.local/share/kora-mcp` 下，将[启动脚本](../../deploy/macos/serve.py)安装为 `app/serve.py`，与 `src/` 下的 Python 包一同更新。一个 LaunchAgent `local.kora-mcp.gateway` 执行 `.venv/bin/python -B -E -s app/serve.py`，使用上述目录下的绝对路径。迁移时先卸载旧的 `local.kora-mcp.local` 和 `local.kora-mcp.lan`，移除旧启动项，启动命令不再带 `local` 或 `lan` 参数。PostgreSQL 独立运行。
+此节用于维护已有的双入口部署。首次在 Mac 本机试用可直接按第 1 或第 2 节启动。双入口启动器额外依赖以下部署文件，仓库不附带实际凭据或证书。
+
+| 相对部署目录的路径 | 用途 |
+| --- | --- |
+| `instance.json`、`app/serve.py` | 监听配置和服务启动器。插件目录 `plugins/` 仅在配置本机模块时使用 |
+| `run/`、`private/runtime.password` | PostgreSQL 本地套接字目录和运行账户密码。脚本使用端口 5432、库名 `registry` 和角色 `kora_mcp_runtime` |
+| `private/admin.token`、`private/cursor.key` | 私有管理令牌与内容续读签名密钥 |
+| `client/gateway.pem`、`client/mcp.token` | 供受信客户端验证 TLS 和访问内网业务入口 |
+| `private/server.key` | 服务端 TLS 私钥，始终留在网关 |
+| `private/upstream.keys.json`、`private/upstream.targets.json` | 托管 MCP 的库外密钥和出站策略，见[配置步骤](CONFIGURATION.md#启用远程-mcp) |
+
+在 `~/.local/share/kora-mcp` 下，将[启动脚本](../../deploy/macos/serve.py)安装为 `app/serve.py`，与 `src/` 下的 Python 包一同更新。一个 LaunchAgent `local.kora-mcp.gateway` 执行 `.venv/bin/python -B -E -s app/serve.py`，使用部署目录下的绝对路径。迁移时先卸载旧的 `local.kora-mcp.local` 和 `local.kora-mcp.lan`，移除旧启动项，启动命令不再带 `local` 或 `lan` 参数。PostgreSQL 独立运行。
 
 启动器读取 `instance.json` 中的内网 IPv4 地址 `ip`、客户端网段 `network` 和共用端口 `port`。两个监听共用一个应用、一个数据库连接池和一套工具发现任务。可选的 `local_modules` 是 `plugins/` 下的 Python 模块名列表。此处加载的处理器及其别名只在本机可发现、批查和调用。
 
 | 入口 | 访问范围 |
 | --- | --- |
-| `http://127.0.0.1:8765` | 本机业务调用免令牌，管理操作使用 `private/admin.token` |
+| `http://127.0.0.1:8765` | 本机业务调用省略 `Authorization`，私有管理操作使用 `private/admin.token` |
 | `https://<内网 IP>:8765` | 限配置网段和 `client/mcp.token`，只开放 `/mcp` 和 `/agent/v1/tools/resolve` |
 
 启动时若内网地址尚未就绪，本机仍可访问，网关每 10 秒重试绑定指定地址。更新后重启一次即可，期间两个入口会同时短暂中断。启用 `KeepAlive` 的 LaunchAgent 可用下面的命令重启。等本机就绪后，检查两个监听的 PID 是否相同。日志位于 `~/.local/share/kora-mcp/logs/gateway.log`。
@@ -158,11 +173,24 @@ curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8765/r
 lsof -nP -iTCP:8765 -sTCP:LISTEN
 ```
 
-内网联调包中的 `kora_check.py` 使用同目录的 `endpoint`、`gateway.pem` 和 `mcp.token`。原有的 `calculator.id` 可用于单独批查，脚本无需读取。在安装了 Kora 的 Python 环境运行该脚本可验证内网调用。客户端令牌只交给受信终端。
+网关根据实际监听地址、协议和对端地址识别入口。改变 Host 或转发头不能把内网请求变成本机请求。向本机业务入口发送内网令牌会得到 401。内网入口不会提供探针或管理页面。
+
+在受信客户端使用已分发的证书和客户端令牌验证内网入口。按实际值修改证书目录和与证书匹配的内网 IP。命令通过标准输入传递认证头，预期返回带有 `id=1` 和空对象 `result` 的 JSON-RPC 响应。
+
+```bash
+dir="$HOME/.local/share/kora-mcp/client"
+base=https://192.168.1.20:8765
+printf 'Authorization: Bearer %s\n' "$(cat "$dir/mcp.token")" |
+  curl -fsS --cacert "$dir/gateway.pem" -H @- \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    --data '{"jsonrpc":"2.0","method":"ping","id":1}' "$base/mcp"
+```
+
+此检查无需事先登记计算器。部署脚本、配置或插件更新时核对实际部署副本的路径，仓库中的修改不会自动同步给 LaunchAgent。
 
 ### 3.4 核对管理功能与持久化
 
-在网关宿主机打开 [管理页](http://127.0.0.1:8765/admin/)，使用 `MCP_ADMIN_TOKEN`。只在专用测试实例做一次开关验证。停用 `calculator`，重新批量检查，应仅该项返回 `TOOL_UNAVAILABLE`。执行 `docker compose --env-file .env -f deploy/compose.yaml restart gateway` 或重启 Python 服务，就绪后确认该项依然停用。重新启用它并复跑 Kora 示例。
+在网关宿主机打开 [管理页](http://127.0.0.1:8765/admin/)，使用 `MCP_ADMIN_TOKEN`。只在专用测试实例做一次开关验证。停用 `calculator`，重新批量检查，应仅该项返回 `TOOL_UNAVAILABLE`。执行 `docker compose --env-file .env -f deploy/compose.yaml restart gateway` 或重启 Python 服务，就绪后确认该项依然停用。重新启用它并复跑真实调用。
 
 ## 4. Kora 在另一台机器或容器中
 
@@ -184,13 +212,13 @@ lsof -nP -iTCP:8765 -sTCP:LISTEN
 
 升级已有内置工具时，发现命令会列出声明差异。只更新需要的字段描述和返回声明，保留现场的分组、开关、超时及自定义校验。先预览再确认，避免直接覆盖整个示例配置。
 
-接入外部服务时，先到「来源 → 新增来源」填写已部署的变量名，再到「工具 → 新增工具」选择接入类型、来源和执行目标。输入参数、返回字段和 HTTP 映射支持逐行配置。复杂声明可切换到「高级 JSON」。保存前核对启停状态及影响范围。
+接入远程 MCP 时，直接使用「MCP 服务器」完成连接和发布。接入普通 HTTP 或业务数据库时，先到「来源 → 新增来源」填写已部署的变量名，再到「工具 → 新增工具」选择接入类型、来源和执行目标。输入参数、返回字段和 HTTP 映射支持逐行配置。复杂声明可切换到「高级 JSON」。保存前核对启停状态及影响范围。
 
 | 变更 | 生效方式 |
 | --- | --- |
 | 修改 `MCP_CONFIG_FILE` 指向的 YAML | 启动时只补缺项。不会覆盖同名工具，不会删除未列出的工具。容器须能读取该路径 |
 | 修改工具、来源或分组 | 在管理页保存后，下次预检、发现和调用读取当前定义。工具和所属分组必须同时启用 |
-| 批量修改已有声明 | 在管理页导入 YAML，先预览再确认更新。CLI 的 `--update` 需要预览令牌，见 [README 第 2 节](../../README.md) |
+| 批量修改已有声明 | 在管理页导入 YAML，先预览再确认更新。CLI 的 `--update` 需要预览令牌，见 [导入与更新](TOOLS.md#维护已登记的工具) |
 | 修改 `.env` 中的上游地址、令牌或允许范围 | 用 `docker compose --env-file .env -f deploy/compose.yaml up -d gateway` 更新容器，或重新注入环境并重启 Python。单纯 `restart` 不会重新注入环境 |
 | 增加本地 Python 插件 | 在所有实例和 CLI 中安装同一可信包，配置 `MCP_TOOL_MODULES`，重建镜像或重启，运行 `kora-mcp discover --dry-run`，核对后去掉 `--dry-run` 登记。新增项默认停用 |
 
@@ -219,7 +247,7 @@ docker compose --env-file .env -f deploy/compose.yaml exec -T gateway kora-mcp i
 
 在管理页选择「来源」，可从 HTTP 来源导入 OpenAPI 操作。示例工具 `query_order` 默认停用，核对配置后再启用。用测试订单 `{"order_id":"A100"}` 验证返回值。
 
-带凭据的来源必须使用 HTTPS，将 `secret_ref` 同时写入部署绑定和来源声明，令牌值仅注入环境。自定义变量也要加入 Compose 的 `gateway.environment`。本机示例上游和带令牌的配置见 [README 第 4 节](../../README.md)。
+带凭据的来源必须使用 HTTPS，将 `secret_ref` 同时写入部署绑定和来源声明，令牌值仅注入环境。自定义变量也要加入 Compose 的 `gateway.environment`。本机示例上游和带令牌的配置见 [接入 HTTP API](TOOLS.md#接入-http-api)。
 
 ### 5.3 按需启用其他工具
 
@@ -257,7 +285,7 @@ docker compose --env-file .env -f deploy/compose.yaml exec -T registry pg_dump -
 
 ### 6.2 升级和停服
 
-1. 记录当前可用工具和测试结果。单实例安排维护窗口。使用同一 Compose 项目名和原 `.env`，替换应用文件后执行 `docker compose --env-file .env -f deploy/compose.yaml up -d --build`，检查 `migrate` 成功退出。Python 部署重新安装依赖，由迁移账户执行 `init-db` 后重启运行进程。
+1. 记录当前可用工具和测试结果。单实例安排维护窗口。涉及迁移时先摘流并停止旧网关。使用同一 Compose 项目名和原 `.env`，替换应用文件后执行 `docker compose --env-file .env -f deploy/compose.yaml up -d --build`，检查 `migrate` 成功退出。Python 部署重新安装依赖，由迁移账户执行 `init-db --provision-runtime` 更新表结构和运行权限后再启动。手工授权的环境使用 `init-db` 并同步更新授权。
 2. 重跑第 3 节和所有关键上游的只读样例，确认结果正确再接入流量。默认 Compose 未设置自动重启策略，宿主机重启后检查服务状态，必要时执行 `docker compose --env-file .env -f deploy/compose.yaml up -d`。
 3. 日常停服用 `docker compose --env-file .env -f deploy/compose.yaml stop gateway`。默认 `MCP_DRAIN_MS=1000`，摘流期间 `/readyz` 和新业务请求返回 503，`/healthz` 仍为 200。按负载均衡生效时间调整，默认 Compose 停服宽限为 380 秒。**不要用 `docker compose --env-file .env -f deploy/compose.yaml down -v` 做重启或回退，该选项会删除注册库卷。**
 
@@ -277,11 +305,11 @@ docker compose --env-file .env -f deploy/compose.yaml -p "$restore_project" ps
 docker compose --env-file .env -f deploy/compose.yaml -p "$restore_project" exec -T registry \
   pg_restore --exit-on-error --single-transaction --no-owner --no-privileges \
     -U gateway -d registry < "$dump" &&
-  MCP_PUBLISHED_PORT=18765 MCP_CONFIG_FILE='' \
+  MCP_PUBLISHED_PORT=18765 MCP_CONFIG_FILE='' MCP_UPSTREAM_WORKERS=0 MCP_UPSTREAM_TARGETS='[]' \
     docker compose --env-file .env -f deploy/compose.yaml -p "$restore_project" up -d --build
 ```
 
-演练时关闭启动补缺，由 `migrate` 重新配置运行权限。核对恢复的来源、分组、启停状态和只读调用。宿主机使用 `http://127.0.0.1:18765`，容器命令带上相同的 `-p` 参数。通过后再决定切换流量。仅做演练时，执行 `docker compose --env-file .env -f deploy/compose.yaml -p "$restore_project" stop` 停止演练环境。
+本例关闭启动补缺、后台发现任务和远程 MCP 出站，避免演练副本使用恢复的凭据访问真实上游。`migrate` 会重新配置运行权限。先核对来源、分组、工具 UUID 和开关，再验证本地只读调用。仅在隔离环境中使用测试凭据另外验证上游调用。宿主机使用 `http://127.0.0.1:18765`，容器命令带上相同的 `-p` 参数。正式切换前替换演练配置，确认密钥、目标策略、任务执行器和服务状态符合部署要求。仅做演练时，执行 `docker compose --env-file .env -f deploy/compose.yaml -p "$restore_project" stop` 停止演练环境。
 
 ## 7. 常见故障与交付检查
 
@@ -306,7 +334,7 @@ grep -F 'request_id=替换为实际请求ID ' ~/.local/share/kora-mcp/logs/gatew
 | --- | --- |
 | `migrate` 非零退出 | 检查数据库是否就绪、原所有者密码和建表授权。单改 `.env` 中的 `POSTGRES_PASSWORD` 不会重置已有卷里的账户密码 |
 | `ROLE_CONFLICT` 或 `SCHEMA_CONFLICT` | 检查集群中同名运行角色、表结构、约束和触发器。对照 [DDL](DATABASE.md) 修正，保留原库 |
-| `401`、`403 ADMIN_DISABLED` | 确认业务和管理令牌分开，检查是否启用了管理接口，应用只发送一个 Bearer 头 |
+| `401` 或私有路径 `404` | 核对当前入口和认证方式。无效或重复的凭据返回 401，业务身份访问私有接口返回 404 |
 | `421 INVALID_HOST`、`403 INVALID_ORIGIN` | 核对实际域名和端口、代理保留的 Host、来源和协议。优先用服务端 MCP 客户端验证 |
 | `tools/list` 为空 | 指定 `X-MCP-Tool-Names`，核对名称、分组、启停状态与只读属性 |
 | `TOOL_UNAVAILABLE` | 调用时核对当前公开名、只读属性、工具与分组开关、路由配置和请求范围 |
@@ -316,8 +344,8 @@ grep -F 'request_id=替换为实际请求ID ' ~/.local/share/kora-mcp/logs/gatew
 **交付前逐项确认**
 
 - [ ] 仅目标网络能访问网关，业务客户端拿不到管理令牌、数据库密码和上游凭据。
-- [ ] 两个探针通过，MCP 握手、批量校验、按名发现和 Kora 真实调用均符合预期。
+- [ ] 两个探针通过，MCP 握手、批量校验、按名发现和客户端真实调用均符合预期。
 - [ ] 每个启用的上游均有只读样例，结果字段和精确小数字符串已核对。
 - [ ] 工具启停能持久化，日志可按请求标识定位失败，备份能在独立空库恢复。
 
-更多配置见 [README 第 5 节](../../README.md)，接口字段见 [Agent 批量校验](../api/resolve.openapi.yaml)、[MCP 协议](MCP.md) 和[管理接口](ADMIN.md)。
+更多配置见[部署配置参考](CONFIGURATION.md)，接口字段见 [Agent 批量校验](../api/resolve.openapi.yaml)、[MCP 协议](MCP.md) 和[管理接口](ADMIN.md)。

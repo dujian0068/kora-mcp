@@ -5,7 +5,7 @@ info:
   description: |
     所有路径相对于 /admin/v1。支持分组、来源、工具的分页和单项读写、远程 MCP 发现、OpenAPI 预览、PostgreSQL 只读查询目录及 YAML 导入。
     私有管理使用 MCP_ADMIN_TOKEN。业务目录见 public.catalog.openapi.yaml。新 MCP 来源和发布走 ../1.5.0/mcp-servers.openapi.yaml。
-    第四期接入独立认证鉴权、客户端隔离、调试、统计和审计，跨客户端操作仅限平台管理员。
+    标签 access 和 operations 代表第四期规划，当前服务未开放这些路径。现有的在线测试及失败记录见 admin.tools.openapi.yaml。
     管理请求正文限 1 MiB。仅接受 UTF-8 JSON 和导入接口的 UTF-8 YAML，键不可重复。
     分组、来源和工具的单项 PUT 或 PATCH 不接受查询参数。dry_run 仅适用于批量导入。
     所有非本地工具的单项保存、跨组预览和启停均须提交已核对的 If-Source-Match。数据库来源的 ETag 同时覆盖部署查询范围。
@@ -805,7 +805,7 @@ components:
       schema: {type: string, const: no-store}
   responses:
     Error:
-      description: 失败响应。400 请求无效、401 凭证无效、403 入口未启用或无权限、404 资源不存在、409 预览变化或冲突、412 前置条件失效、413 内容超限、422 配置校验失败、428 前置条件缺失、502 上游访问失败、503 服务不可用或实例正在摘流（SERVER_DRAINING）、504 业务数据库超时。
+      description: 失败响应。400 请求无效、401 缺少有效凭据或重复提交凭据、403 请求来源不允许、404 资源不存在或业务身份访问私有路径、409 预览变化或冲突、412 前置条件失效、413 内容超限、422 配置校验失败、428 前置条件缺失、502 上游访问失败、503 服务不可用或实例正在摘流（SERVER_DRAINING）、504 业务数据库超时。
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

@@ -1,20 +1,22 @@
 # 网关数据库与 DDL 设计
 
-> 设计稿 v0.7 · PostgreSQL 16+ · 2026-12-13
+> 以 PostgreSQL 16 为例。当前部署通过 `kora-mcp init-db` 执行[随包迁移](../../src/kora_mcp_store/migrations)。第四期权限表和统计视图仅用于设计验证。
 
-[架构总览](../DESIGN.md) · [MCP 接口](MCP.md) · [管理接口](ADMIN.md) · [业务工具表](../../src/kora_mcp_store/migrations/001_gateway.sql) · [鉴权与审计表](../../deploy/sql/002_access.sql) · [约束测试](../../deploy/sql/check.sql)
+[架构总览](../DESIGN.md) · [MCP 接口](MCP.md) · [管理接口](ADMIN.md) · [业务工具表](../../src/kora_mcp_store/migrations/001_gateway.sql) · [规划中的鉴权与审计表](../../deploy/sql/002_access.sql) · [约束测试](../../deploy/sql/check.sql)
 
 **每个工具只保留一条当前定义。** 本地工具与远程工具共用 PostgreSQL 的 `tool` 表。客户端预检按选定 UUID 批查，每次调用按单个公开名查当前路由并核对只读属性。只有管理页提供业务工具集合的分页遍历。网关不在进程中保存整份工具清单。未配置注册库时 `/readyz` 返回 503。
 
 | 接入阶段 | 迁移 | 读写边界 |
 | --- | --- | --- |
-| 第一期业务工具开始 | [001_gateway.sql](../../src/kora_mcp_store/migrations/001_gateway.sql) | 3 张核心表。部署者通过命令行、启动补缺或管理 API 登记和维护，运行过程使用脱敏日志 |
-| 第三期通用集成 | 沿用核心表，旧库补[管理分组索引](../../src/kora_mcp_store/migrations/003_group_listing.sql) | OpenAPI 生成 `http` 工具。只读业务库使用 `database` 来源与工具。业务数据不写入注册库 |
-| 1.5.0 上游服务器 | [005_mcp_servers.sql](../../src/kora_mcp_store/migrations/005_mcp_servers.sql) | 服务器、凭据、状态、任务、暂存和候选，按 UUID 关联工具。仅保留当前定义。详见[迁移、权限与回退](../1.5.0/OPERATIONS.md) |
-| 工具删除 | [007_withdraw_tool.sql](../../src/kora_mcp_store/migrations/007_withdraw_tool.sql) | 受限函数按 UUID 与写入令牌移除工具。在函数内延迟检查发现项外键，提交前恢复立即检查。直接解绑仍由触发器拒绝。 |
-| 远程 MCP 授权 | [006_upstream_auth.sql](../../src/kora_mcp_store/migrations/006_upstream_auth.sql) | 加密授权流程、令牌刷新租约、OAuth 与查询参数 Token。详见[接入和存储边界](UPSTREAM.md) |
-| 1.4.3 工具标识 | [004_tool_identity.sql](../../src/kora_mcp_store/migrations/004_tool_identity.sql) | 保留 `name` 主键，新增由数据库生成的 `id UUID NOT NULL UNIQUE`。禁止修改已发布工具的 ID 和读写属性 |
-| 第四期独立认证鉴权 | [002_access.sql](../../deploy/sql/002_access.sql) | 增加 7 张身份、权限、调用和审计表，以及 1 个统计视图。鉴权可独立运行，管理接口沿用相同写入校验 |
+| 工具登记 | [001_gateway.sql](../../src/kora_mcp_store/migrations/001_gateway.sql) | 工具、分组和来源。OpenAPI 导入后保存为 HTTP 工具，业务库查询不向注册库写入业务结果 |
+| 管理分页 | [003_group_listing.sql](../../src/kora_mcp_store/migrations/003_group_listing.sql) | 为旧库补全包含停用工具的分组索引 |
+| 工具身份 | [004_tool_identity.sql](../../src/kora_mcp_store/migrations/004_tool_identity.sql) | 保留 `name` 主键，新增数据库分配的 `id UUID NOT NULL UNIQUE`。保护工具 ID 与读写属性 |
+| 服务器管理 | [005_mcp_servers.sql](../../src/kora_mcp_store/migrations/005_mcp_servers.sql) | 服务器、凭据、状态、任务、暂存和候选项，按工具 UUID 关联发布结果 |
+| 上游授权 | [006_upstream_auth.sql](../../src/kora_mcp_store/migrations/006_upstream_auth.sql) | 加密授权流程、令牌刷新租约、OAuth 与查询参数 Token。附加头值随主凭据加密 |
+| 工具删除 | [007_withdraw_tool.sql](../../src/kora_mcp_store/migrations/007_withdraw_tool.sql) | 受限函数按 UUID 与写入令牌移除工具，处理发现项绑定。运行账户不具备直接删除工具表记录的权限 |
+| 超时继承 | [008_inherit_timeout.sql](../../src/kora_mcp_store/migrations/008_inherit_timeout.sql) | 新增 `tool.inherit_timeout`。旧记录保留原时限，不根据数值相等推断继承关系 |
+
+迁移编号 002 留给[独立权限模块的设计稿](../../deploy/sql/002_access.sql)。在日常部署中跳过该编号符合预期。
 
 每个网关使用独立的 `kora_mcp` schema。第三期接入的 PostgreSQL 只读业务数据库与网关自身数据库隔离，分别使用受限账户。远程服务保存自身业务数据，网关仅登记如何访问它们。
 
@@ -42,7 +44,7 @@ GRANT SELECT (sku, warehouse, quantity) ON TABLE public.inventory TO inventory_r
 
 ## 1. 三张核心表
 
-**图 7　工具登记、身份与调用记录的关系**
+**图 7　当前工具、来源和分组的关系**
 
 ```mermaid
 erDiagram
@@ -51,23 +53,18 @@ erDiagram
     tool_source o|--o{ tool : "本地工具无来源"
     tool {
         text name PK "唯一公开名"
+        uuid id UK "不可变的工具标识"
         text group_name FK "工具分组"
         text kind "执行方式"
         text source_key FK "可选来源"
         boolean enabled "单项开关"
+        boolean side_effects "读写属性"
+        boolean inherit_timeout "是否跟随服务器"
         jsonb target "执行目标"
     }
-    tool_source ||--o{ client_binding : "专属端点"
-    client ||--o{ client_binding : "按客户绑定"
-    client ||--o{ client_grant : "工具或组授权"
-    client o|--o{ principal : "平台身份无客户"
-    principal ||--o{ credential : "凭证"
-    principal o|--o{ audit_event : "操作审计"
-    client o|--o{ call_event : "调用范围"
-    call_event o|..o{ audit_event : "按请求标识关联"
 ```
 
-左侧是工具、分组与来源三张核心表，其他表在第四期加入。图中省略部分操作者和客户外键，约束以建表脚本为准。
+每个工具必须属于一个分组。一个来源可服务多个工具。两种标识各有用途，`name` 用于调用路由，`id` 用于管理操作、发现项关联和持久绑定。
 
 | 表 | 主键 | 用途 |
 | --- | --- | --- |
@@ -75,7 +72,7 @@ erDiagram
 | `tool_source` | `source_key` | 定义 `http`、`mcp` 或 `database` 来源，保存端点与密钥引用和适配器选项。同一来源可供多个工具使用 |
 | `tool` | `name` | 全局唯一公开名，服务关联键为固定的 `id`。保存组名、类型、说明、启停、超时、副作用、输入输出 Schema 以及执行目标 |
 
-公开名、组名和来源键限 1 到 64 个 ASCII 字母、数字、下划线或短横线。`server_status` 禁止写入 `tool`。工具必须引用存在的组。工具和组初始均停用，二者均启用才可使用。要下线一个来源，停用引用它的所有工具或相应组。
+公开名、组名和来源键限 1 到 64 个 ASCII 字母、数字、下划线或短横线。`server_status` 禁止写入 `tool`。工具必须引用存在的组。工具和组初始均停用，二者均启用才可使用。托管 MCP 可直接停用服务器以阻断关联工具。普通来源可停用相关工具或分组。
 
 | 工具类型 | `source_key` | `target` 示例或含义 |
 | --- | --- | --- |
@@ -84,7 +81,41 @@ erDiagram
 | `mcp` | 指向 MCP 来源 | `{"remote_name":"lookup"}` 记录上游工具原名 |
 | `database` | 指向只读业务数据源 | 经批准的查询标识与参数绑定规则 |
 
-远程工具以 `(source_key, kind)` 复合外键确保来源类型匹配。来源只保存 `env:VARIABLE_NAME` 形式的引用，例如 `env:ORDERS_URL`。实际端点与密钥由部署方提供。写入端按类型校验目标、来源与允许范围，校验工具声明的结构。业务参数的类型、必填项与取值由工具层校验。
+远程工具以 `(source_key, kind)` 复合外键确保来源类型匹配。环境绑定来源保存 `env:VARIABLE_NAME` 形式的引用，例如 `env:ORDERS_URL`。托管 MCP 来源通过 `server_id` 引用服务器，其 `endpoint_ref` 和 `secret_ref` 必须为空。写入端按类型校验目标、来源与允许范围，校验工具声明的结构。业务参数的类型、必填项与取值由工具层校验。
+
+### 托管 MCP 的存储边界
+
+```mermaid
+erDiagram
+    mcp_server ||--o| mcp_server_secret : "加密凭据"
+    mcp_server ||--o| mcp_server_state : "运行状态"
+    mcp_server o|--o| tool_source : "唯一托管来源"
+    mcp_server ||--o{ mcp_job : "连接测试和发现"
+    mcp_job ||--o{ mcp_scan_stage : "分页暂存"
+    mcp_server ||--o{ mcp_item : "候选与发布状态"
+    tool_source o|--o{ tool : "路由"
+    tool o|--o| mcp_item : "按工具 UUID 绑定"
+    mcp_item {
+        uuid id PK
+        uuid server_id FK
+        text remote_name
+        uuid tool_id FK
+        text status
+        jsonb definition
+    }
+    mcp_oauth_flow {
+        uuid flow_key PK
+        text key_id
+        bytea nonce
+        bytea ciphertext
+        timestamptz expires_at
+    }
+```
+
+- `mcp_item` 按 `(server_id, remote_name)` 唯一。未发布的 `new` 项没有 `tool_id`。发布后由唯一外键关联 `tool.id`，避免同一公开工具被不同发现项重复绑定。
+- `mcp_scan_stage` 保存一次发现任务的分页结果。只有完整成功的任务才能合并候选。`mcp_server_state` 单独记录就绪与授权阻断，状态变化无需重写每个工具。详见[发现项状态与准入](../DESIGN.md#托管-mcp-的连接发现和发布)。
+- `mcp_server_secret` 保存密钥 ID、随机数、密文与刷新租约。`mcp_oauth_flow` 用于短期授权，在新服务器创建前就可能存在，按一次性流程独立保存，默认十分钟过期。解密密钥由部署方在库外管理。
+- 新发布的托管工具默认跟随服务器。服务端调整超时时，同一事务只更新跟随项。手动覆盖时保留工具自己的 `timeout_ms`。运行时直接读取有效时限。
 
 ## 2. 单条登记与修改
 
@@ -185,11 +216,25 @@ LIMIT ($3::integer + 1);
 
 工具和来源的写入令牌来自同一条查询。数据库来源条件由来源令牌和部署查询范围共同生成。HTTP 和 MCP 来源条件还覆盖当前地址，地址值及凭据不返回管理列表。接口为条件加双引号，省略本地工具的空来源条件。点击开关直接提交列表行的条件。写入时锁定相关来源和分组并复核工具，工具或来源变化返回 412。使用已有 `write_token` 字段，无需迁移表结构。
 
-部署者还可按 `source_key` 过滤，在同一查询中增加绑定参数条件。第四期客户管理员只能查询本方可用工具，在分页前应用第 3.2 节第四期的启停、授权和绑定条件。每页重新核验身份和范围，只读取摘要，单项详情按名称另查。
+部署者还可按 `source_key` 过滤，在同一查询中增加绑定参数条件。第四期客户管理员只能查询本方可用工具，在分页前应用第 3.2 节第四期的启停、授权和绑定条件。每页重新核验身份和范围，只读取摘要，单项详情按工具 UUID 另查。
 
 管理页使用流式读取，按当前页累计字节数和包含游标的最终响应分别核对 `MCP_MAX_RESPONSE_BYTES`，超限返回 413。多取的一行仅判断是否还有下一页，不计入本页预算。仅返回前 `limit` 行，下一页游标绑定操作者、过滤范围和本页**最后一条实际返回的名称**，禁止用多取的那一行作为起点。没有后续数据时返回 `next_cursor=null`。翻页期间若新增记录排在已过游标之前，重新从首页查询可见。
 
 ## 4. 第四期认证鉴权与统计
+
+> 以下为规划中的权限和审计数据模型。当前网关的最近失败记录保存在各自进程内，不能从这些规划表中查询。
+
+```mermaid
+erDiagram
+    tool_source ||--o{ client_binding : "专属端点"
+    client ||--o{ client_binding : "按客户绑定"
+    client ||--o{ client_grant : "工具或组授权"
+    client o|--o{ principal : "平台身份无客户"
+    principal ||--o{ credential : "凭证"
+    principal o|--o{ audit_event : "操作审计"
+    client o|--o{ call_event : "调用范围"
+    call_event o|..o{ audit_event : "按请求标识关联"
+```
 
 | 表或视图 | 访问与约束 |
 | --- | --- |
@@ -243,6 +288,7 @@ psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f src/kora_mcp_store/migrations/00
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f src/kora_mcp_store/migrations/005_mcp_servers.sql
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f src/kora_mcp_store/migrations/006_upstream_auth.sql
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f src/kora_mcp_store/migrations/007_withdraw_tool.sql
+psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f src/kora_mcp_store/migrations/008_inherit_timeout.sql
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f deploy/sql/002_access.sql
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f deploy/sql/check.sql
 ```

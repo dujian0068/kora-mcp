@@ -370,7 +370,11 @@ sequenceDiagram
 }
 ```
 
-`name`、`connection` 必填。名称去首尾空白后 1–128 字符，区分大小写。`prefix` 缺省空串，最多 63 个 ASCII 字母、数字、下划线或连字符。超时默认 30 000，范围 1 000–300 000 ms。`auto_discover` 缺省为假。间隔默认 600，范围 60–86 400 秒。传输固定为 `streamable_http`。`auth_type` 取 `bearer` 或 `api_key`。凭据为 1–4096 字节，Bearer 使用现有令牌格式，API Key 只接受可见 ASCII 且不含空白。拒绝控制字符。
+`name`、`connection` 必填。名称去首尾空白后 1–128 字符，区分大小写。`prefix` 缺省空串，最多 63 个 ASCII 字母、数字、下划线或连字符。超时默认 30 000，范围 1 000–300 000 ms。`auto_discover` 缺省为假。间隔默认 600，范围 60–86 400 秒。传输固定为 `streamable_http`。`auth_type` 取 `bearer`、`api_key`、`query_token` 或 `oauth2`。静态凭据为 1–4096 字节，Bearer 使用现有令牌格式，API Key 只接受可见 ASCII 且不含空白。拒绝控制字符。
+
+**附加请求头**　普通模式省略 `extra_headers`。附加模式传入 1 至 16 个键值对，按[接入指南](../guides/UPSTREAM.md#附加请求头)限制字段、字节数及保留名。静态认证在创建时随 `connection` 提交，替换时在请求体顶层提交。OAuth 在 `POST /mcp-oauth/start` 时提交，通过一次性加密流程传递，刷新令牌时保留该配置。影响预览和设置更新不接收任何凭据。私有详情只回填 `extra_header_names`，空数组表示普通模式，无法读取原凭据时为 `null`。
+
+请求头随主凭据保存在 `mcp_server_secret.ciphertext`，不额外建表。含附加请求头的静态凭据在加密前使用 NUL 前缀区分结构化数据和可见 ASCII 单值。OAuth 沿用令牌对象。每次解密后重新校验，发送前检查目标与当前服务器是否一致。仅配置的 MCP 端点接收附加请求头，OAuth 发现、注册和令牌端点均不转发。
 
 **201 详情示例**　列表可以省略完整端点、前缀、超时与周期字段。发现数按当前非空候选计，登记数按 `tool_id IS NOT NULL` 计。尚未成功的清单计数可显示为“未发现”，须结合运行状态解读。
 
@@ -383,6 +387,7 @@ sequenceDiagram
   "endpoint": "https://orders.example.com/mcp",
   "auth_type": "bearer",
   "credential_configured": true,
+  "extra_header_names": [],
   "enabled": false,
   "prefix": "orders_",
   "timeout_ms": 30000,
@@ -402,13 +407,14 @@ sequenceDiagram
 }
 ```
 
-替换 API Key 的 `PUT /connection` 正文如下。网关固定发送 `X-API-Key`，不接受自定义请求头、查询参数或认证脚本。
+替换 API Key 的 `PUT /connection` 正文如下。网关固定发送 `X-API-Key`，示例额外发送 `X-Client-Id`。省略 `extra_headers` 会移除原有附加请求头。
 
 ```json
 {
   "endpoint": "https://orders.example.com/mcp",
   "auth_type": "api_key",
-  "secret": "EXAMPLE_ONLY_NEW_API_KEY"
+  "secret": "EXAMPLE_ONLY_NEW_API_KEY",
+  "extra_headers": {"X-Client-Id": "EXAMPLE_ONLY_CLIENT_ID"}
 }
 ```
 
@@ -802,7 +808,7 @@ COMMIT;
 | --- | --- |
 | 初次部署 | 由部署方一次设置库外密钥来源、当前密钥 ID、允许的出站目标和内网 CA。管理 API 不提供修改网络信任边界的能力。部署策略覆盖的地址可动态新增 |
 | 写入 | 使用成熟密码库的 AES-256-GCM 接口，以当前库外密钥、每次新生成的 12 字节随机 nonce 和 16 字节认证标签加密。附加认证数据是固定顺序、无歧义编码的 `[用途, server_id, endpoint, auth_type]`，防止其他服务器或端点复用该密文 |
-| 读取 | 只取 `key_id` 对应的密钥，认证解密失败立即拒绝。按请求构造 `Authorization: Bearer …` 或 `X-API-Key: …`。不把密钥并入工具配置、候选或通用路由 DTO。明文只在使用期间留在进程内存中 |
+| 读取 | 只取 `key_id` 对应的密钥，认证解密失败立即拒绝。按认证方式构造主认证，在目标校验完成后附加请求头。不把密钥并入工具配置、候选或通用路由 DTO。明文只在使用期间留在进程内存中 |
 | 轮换上游凭据 | 按第 3.2 节替换。写入接口拒绝空值，普通读取仅以 `credential_configured` 表示是否已配置。表单处理见客户端交接稿 |
 | 轮换加密密钥 | 先让所有实例能读取新旧密钥，再切换写入密钥。按小批次锁定并重新加密当前密文，使用全新 nonce，以原 `key_id,nonce` 为并发条件。验证在线记录和备份恢复计划后再退役旧密钥 |
 | 缺少密钥 | 配置接口返回 503，相关调用禁止出站。不得退回匿名连接。无关的本地、HTTP 和数据库工具仍可服务 |
@@ -814,7 +820,7 @@ COMMIT;
 - **访问边界。** 通过私网监听、网络策略或反向代理限制管理路径。只有网关管理令牌允许访问服务器管理接口。客户端认证单独配置。
 - **目标限制。** `MCP_UPSTREAM_TARGETS` 可启用 `public_https`，允许任意公网 HTTPS 主机及端口。关闭时按主机或 DNS 域、端口及地址段匹配。配置缺失或无效时拒绝出站。两种模式下内网地址都须明确放行。拒绝明文 HTTP、用户信息、查询串、片段、反斜杠、控制字符、歧义地址、网关自身、回环、链路本地和云元数据地址。工具参数不能动态拼接端点。
 - **每次连接重复校验。** 在创建、改址及实际连接时检查域名及全部 A/AAAA 结果，统一处理 IPv4 映射地址。只连接已经核准的 IP，保持原 Host、SNI 和证书主机名校验，杜绝校验后再次无约束解析。关闭环境代理、重定向及自动重试。对专用 CA 配置信任链，不能跳过证书验证。参见 [OWASP 出站请求保护](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)。
-- **协议与内容。** 静态令牌和固定 API Key 是本期支持的上游接入约定，不声明已实现 OAuth 协商。上游提示、错误和声明均视为不可信内容。在持久化前和返回结果前检查原文及 JSON 解码后的字段名和值，检测凭据回显即拒绝整页或整次返回。只接收已有适配器支持的结果，严禁把原始响应写入任务错误。
+- **协议与内容。** 静态凭据与 OAuth 都支持在 MCP 连接上附加请求头，禁止覆盖协议和主认证字段。上游提示、错误和声明均视为不可信内容。在持久化前和返回结果前检查原文及 JSON 解码后的字段名和值，检测凭据回显即拒绝整页或整次返回。只接收已有适配器支持的结果，严禁把原始响应写入任务错误。
 - **记录。** 日志只保留请求 ID、服务器 ID、任务 ID、工具 ID、操作、耗时、计数和固定错误分类。禁记密钥、认证头、密文、完整地址、发现正文、参数和业务结果。检查应用、代理与异常采集器的日志脱敏设置。
 
 ### 8.3 运行与监控

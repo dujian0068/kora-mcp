@@ -4,17 +4,17 @@
 
 **服务器管理**　`GET /admin/v1/mcp-profiles` 为已登录的管理员提供连接预设和同源回调地址。`GET /oauth/callback` 仅返回静态回调页，无需管理令牌。它清除地址栏中的授权参数，并把一次性证明传回同源、持有本次随机 state 的管理窗口。保存或更换连接时，网关仍须认证管理员、校验并消费一次性授权流程。具体步骤见[页面操作指南](UPSTREAM.md#2-在管理页接入)。
 
-> 部署者管理与第四阶段规划 · 接口稿 v0.13 · 2026-12-13
+> 当前对接使用第 1、2、5 节。第 1 节末尾的角色矩阵以及第 3、4 节属于第四阶段规划。当前在线测试与失败记录见 [2.6](#26-在线测试已发布的只读工具) 和 [2.7](#27-查看工具失败记录)。
 
 **工具身份**　管理接口按稳定 UUID 读写工具，采用[工具管理契约](../api/admin.tools.openapi.yaml)。业务客户端使用[公开目录](../api/public.catalog.openapi.yaml)，仅有公开摘要、详情与全局开关。入口认证规则见[客户端接入](CLIENT.md)。
 
 **工具管理列表**　`GET /admin/v1/tools` 每行的 `side_effects` 为布尔值，`false` 表示只读，`true` 表示写入。该字段直接取自工具表。无论开关、分组、来源状态或完整配置能否解码，列表中的读写属性保持不变。管理详情通过 `config.side_effects` 返回相同值。启用写入工具后可以正常批查，仍然不能通过 MCP 执行。
 
-**发布后读写属性固定**　两种模式均在第一次写入数据库时确定 `side_effects`。之后禁止双向变更，停用和重新发现也不会解除限制。覆盖导入预览返回拟更新工具的 `tool_ids`，提交时同时核对预览中的 UUID 及原写入条件。
+**发布后读写属性固定**　工具首次写入数据库时确定 `side_effects`。之后禁止双向变更，停用和重新发现也不会解除限制。覆盖导入预览返回拟更新工具的 `tool_ids`，提交时同时核对预览中的 UUID 及原写入条件。
 
 **每个工具名只对应 PostgreSQL 中的一条当前定义。** 管理员按 UUID 修改工具，提交成功后，后续发现和调用直接查询当前记录。工具的启停、重名冲突、来源登记和本地处理器校验都走同一套规则。
 
-部署者可以在 `/admin/` 中管理分组、来源和工具，预览远程 MCP 工具、选择 OpenAPI 操作、浏览授权的只读查询目录及导入 YAML。管理页面外壳可直接打开，所有管理数据及写操作都需要显式设置 `MCP_ADMIN_TOKEN`。未设置时管理 API 返回 403。它必须与客户端 `MCP_TOKEN` 不同，两者不能互用。当前管理员可测试已启用的只读工具。第四期规划包含按客户端身份调试、权限隔离和审计统计。
+部署者可以在 `/admin/` 中管理分组、来源和工具，预览远程 MCP 工具、选择 OpenAPI 操作、浏览授权的只读查询目录及导入 YAML。管理页面外壳可直接打开，私有数据和管理操作需配置独立的 `MCP_ADMIN_TOKEN`。无效或重复凭据返回 401。业务身份访问私有路径返回 404。即使关闭私有管理，业务身份仍可访问公开工具列表、详情和全局启停。当前管理员可测试已启用的只读工具。第四期规划包含按客户端身份调试、权限隔离和审计统计。
 
 [OpenAPI 3.1 契约](../api/admin.openapi.yaml) 同时保留当前接口及后续规划。数据结构见 [工具登记表](../../src/kora_mcp_store/migrations/001_gateway.sql) 及 [第四期访问控制与审计表](../../deploy/sql/002_access.sql)。工具调用入口见 [MCP 接口](MCP.md)。
 
@@ -24,7 +24,7 @@
 
 | 使用方 | 接口 | 返回范围 |
 | --- | --- | --- |
-| 管理页面 | `GET /admin/v1/tools?limit=50&cursor=…` | 部署者分页查看，含停用项，详情按名称单独读取 |
+| 管理页面 | `GET /admin/v1/tools?limit=50&cursor=…` | 部署者分页查看，含停用项，详情按工具 UUID 单独读取 |
 | Agent 应用 | `POST /agent/v1/tools/resolve` | 按选定的 1 至 50 个 UUID 批查，返回状态和公开声明 |
 | MCP 客户端 | `POST /mcp` 的 `tools/list` | 通过 `X-MCP-Tool-Names` 选取可用的只读工具。未指定时返回空列表 |
 
@@ -47,7 +47,7 @@
 
 ## 2. 按项登记和修改
 
-**控制台表单**　工具和来源默认用表单编辑。新增时可选类型，示例用于说明各字段，保存前需核对名称和部署环境。修改已填写的类型前会要求确认重置。编辑现有配置时公开名称只读。分组和来源按需分页选择。「新增工具」默认打开 HTTP API，也可选择远程 MCP 或 PostgreSQL 只读查询。表单以同一套管理 API 保存，启停、跨组移动、来源变更和查询范围确认均沿用下文条件。
+**控制台表单**　工具和来源默认用表单编辑。新增时可选类型，示例用于说明各字段，保存前需核对名称和部署环境。修改已填写的类型前会要求确认重置。编辑现有配置时公开名称只读。分组和来源按需分页选择。「新增工具」默认打开 HTTP API，也可选择 PostgreSQL 只读查询。表单中的远程 MCP 选项供存量来源使用。新服务从「MCP 服务器」接入。表单以同一套管理 API 保存，启停、跨组移动、来源变更和查询范围确认均沿用下文条件。
 
 | 类型 | 表单支持的操作 |
 | --- | --- |
@@ -57,7 +57,7 @@
 | PostgreSQL | 选择只读来源，配置查询标识、行数、筛选列和工具参数。也可从查询目录生成草稿 |
 | 来源 | 填入已部署的地址、连接串或令牌的环境变量名。表单添加 `env:` 前缀，密钥值保留在部署环境中 |
 
-外部工具的输入参数和各类工具的可选返回字段可增删行、设置类型、字段描述和必填或必返状态。复杂的嵌套约束、引用和精确数值通过「高级 JSON」编辑。切换模式只转换草稿，不发起写入。无法无损处理的数值或重复键会阻止转换。编辑普通字段时保留未修改的原声明。本地工具的高级编辑区省略固定的 `kind`、`source_key`、`target`，保存和跨组预览时由页面自动带回原值。
+可编辑的参数和返回字段支持增删行、设置类型、描述和必填或必返状态。托管 MCP 工具的输入输出结构由服务器发现并经发布确认，在工具表单中只读。复杂的嵌套约束、引用和精确数值通过「高级 JSON」编辑。切换模式只转换草稿，不发起写入。无法无损处理的数值或重复键会阻止转换。编辑普通字段时保留未修改的原声明。本地工具的高级编辑区省略固定的 `kind`、`source_key`、`target`，保存和跨组预览时由页面自动带回原值。
 
 **返回字段与执行状态**　返回声明可以留空。声明只约束成功结果，无法改变工具实际返回的内容。勾选「必返」表示结果对象中必须有这个键。字符串还需非空时，在高级 JSON 中设置 `minLength: 1`。允许 `null` 时在字段类型中列出 `null`，例如读到最后一页仍返回 `next_cursor: null`。缺少必返字段、类型不符或本地函数返回空文本均会触发 `OUTPUT_INVALID`。
 
@@ -278,38 +278,43 @@ X-Impact-Token: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 ### 2.3 预览 OpenAPI 或远程 MCP 工具
 
-**图 8　登记来源、发现远程工具并保存选定项**
+#### 新建托管 MCP 连接
+
+下图展示使用静态凭据的最短管理流程。管理 API 的基础路径为 `/admin/v1`，请求体、条件头和状态码见[服务器管理契约](../1.5.0/mcp-servers.openapi.yaml)。使用 OAuth 时，先按[授权时序](UPSTREAM.md#6-请求和存储边界)完成浏览器交互。
+
+**图 8　从新建服务器到发布工具**
 
 ```mermaid
 sequenceDiagram
-    autonumber
     participant A as 管理员或流水线
-    participant M as 网关管理 API
-    participant D as PostgreSQL
-    participant R as 远程 MCP 服务
-    A->>M: PUT /sources/shipping_mcp
-    M->>D: 核对部署绑定，登记来源引用
-    D-->>M: 已保存
-    M-->>A: 来源已登记
-    A->>M: POST /sources/shipping_mcp/discover
-    M->>D: 查询当前来源
-    D-->>M: 连接引用与来源 ETag
-    M->>R: 初始化并分页读取 tools/list
-    R-->>M: lookup 的说明和参数 Schema
-    M-->>A: 停用候选与来源 ETag
-    Note over A,D: 预览结束时，工具表仍未变更
-    A->>M: POST /tools · name、config 和 If-Source-Match
-    M->>D: 锁定来源并核对令牌，按名称新增
-    alt 来源已变更或工具同名
-        D-->>M: 拒绝覆盖
-        M-->>A: HTTP 412 · 重新预览并核对
-    else 新增成功
-        D-->>M: 写入单条当前定义
-        M-->>A: HTTP 201 · 按组和工具开关生效
+    participant G as 网关管理 API
+    A->>G: POST /mcp-servers
+    G-->>A: 停用的服务器及写入条件
+    A->>G: POST /mcp-servers/{sid}/jobs 发起测试
+    loop 等待测试任务终态
+        A->>G: GET /mcp-jobs/{jid}
+        G-->>A: 任务状态和错误码
+    end
+    alt 测试失败
+        A->>G: 核对服务器，必要时更新原连接
+    else 测试成功
+        A->>G: POST /mcp-servers/{sid}/impact
+        G-->>A: 影响范围和确认令牌
+        A->>G: PATCH /mcp-servers/{sid}/enabled
+        G-->>A: 启用并安排发现任务
+        A->>G: 等待完整发现成功后 GET /mcp-items
+        A->>G: GET /mcp-items/{iid}
+        G-->>A: 候选声明、差异和发布条件
+        A->>G: POST /mcp-servers/{sid}/publications
+        G-->>A: 已登记的工具 UUID
     end
 ```
 
-管理员或获授权的自动化客户端登记来源。预览操作只读取候选工具，提交单个工具时才改变实际路由。
+`sid` 是服务器 ID，`jid` 是一次任务的 ID，`iid` 是发现项 ID。应用需要长期绑定时保存发布结果中的 `tool_id`。批量发布在一个事务中完成，启用新工具是后续的独立操作。若启用失败，请读取原工具开关后处理。
+
+#### 普通来源和存量 MCP 预览
+
+以下端点采用逐项预览和保存。已托管的 MCP 来源走上图的服务器接口。
 
 - `POST /openapi/preview` 使用已登记的 HTTP 来源，支持按分组预览全部操作或逐项指定名称和分组。忽略文档声明的服务地址和凭据，拒绝远程引用。
 - `POST /sources/{source_key}/discover` 使用已登记的 MCP 来源。网关按来源配置协商协议并分页读取上游工具。通过 `names` 筛选上游原名，省略时可逐页浏览。`public_names` 为选中条目显式指定名称，其余条目使用 `prefix` 加上游原名。
@@ -382,7 +387,7 @@ jq -n --slurpfile spec examples/orders.openapi.json \
 
 #### 浏览业务库并生成工具
 
-部署方先按 [README 第 4.2 节](../../README.md)设置 `MCP_DATABASE_BINDINGS` 和独立连接变量。首次 `PUT /sources/inventory_db` 使用 `If-None-Match: *`，只提交连接引用，不填 `secret_ref`。
+部署方先按 [数据库接入](TOOLS.md#接入只读-postgresql)设置 `MCP_DATABASE_BINDINGS` 和独立连接变量。首次 `PUT /sources/inventory_db` 使用 `If-None-Match: *`，只提交连接引用，不填 `secret_ref`。
 
 ```json
 {"kind":"database","endpoint_ref":"env:INVENTORY_DSN"}
@@ -421,7 +426,7 @@ curl -sS -H "Authorization: Bearer $MCP_ADMIN_TOKEN" \
   'http://127.0.0.1:8765/admin/v1/import?dry_run=true&update=false'
 ```
 
-在空库中执行预览，`examples/local.yaml` 会列出四个待建分组和六个待建工具。时间与计算工具将启用，网页和文档工具保持停用。后两项的部署配置见[运行说明](../../README.md)。预览执行校验后回滚，返回示例如下。
+在空库中执行预览，`examples/local.yaml` 会列出四个待建分组和六个待建工具。时间与计算工具将启用，网页和文档工具保持停用。后两项的部署配置见[启用网页读取和文档解析](TOOLS.md#启用网页读取和文档解析)。预览执行校验后回滚，返回示例如下。
 
 ```json
 {
@@ -486,7 +491,7 @@ curl -fsS -H "Authorization: Bearer $MCP_ADMIN_TOKEN" \
 
 - 参数表来自已保存的 `input_schema`。必填项优先展示。未填的选填项不提交，默认值作为提示展示。枚举和布尔值从下拉框选择，对象与数组使用 JSON。需要传空字符串、显式 `null` 或额外字段时可切换至 JSON。
 - 点击「运行测试」后才实际调用一次，可能使用上游额度。测试不会保存左侧草稿、启用工具或发布工具。停止等待和关闭弹窗会结束浏览器等待，已送达上游的请求可能继续执行。页面不自动重试，关闭详情后清空本次输入与结果。
-- 仅管理员可以使用 `POST /admin/v1/tools/{id}/test`。携带详情的 `If-Match`，非本地工具另带 `If-Source-Match`。两个条件均须使用从管理详情获取的原始带引号值。正文只接收 `arguments` 对象。以 Exa 搜索为例，参数以发现的最新声明为准。
+- 仅管理员可以使用 `POST /admin/v1/tools/{id}/test`。携带详情的 `If-Match`，非本地工具另带 `If-Source-Match`。两个条件均须使用从管理详情获取的原始带引号值。正文只接收 `arguments` 对象。下例为自定义搜索工具，参数以该工具已发布的声明为准。
 
 ```json
 {
@@ -517,6 +522,8 @@ curl -fsS -H "Authorization: Bearer $MCP_ADMIN_TOKEN" \
 
 ## 3. 第四期 · 身份、权限与来源绑定
 
+> 本节及第 4 节为规划接口。当前实例没有按客户端分配工具或凭据的功能。
+
 | 资源 | 读写方法 | 行为 |
 | --- | --- | --- |
 | `/clients`、`/clients/{client_id}` | GET、POST 集合，PATCH 单项 | 新客户端没有业务权限。停用客户端后，下一个请求不得使用其身份 |
@@ -539,6 +546,8 @@ curl -fsS -H "Authorization: Bearer $MCP_ADMIN_TOKEN" \
 ```
 
 ## 4. 第四期 · 调试、统计与审计
+
+> 以下平台级调试与审计接口尚未开放。已有的单工具管理测试请使用 `POST /admin/v1/tools/{id}/test`。
 
 `POST /debug/calls` 按工具名查询当前定义。服务端先检查操作者的调试权限，再检查目标客户端对工具和来源的实际访问权。对有副作用的工具，展示确认界面，取消时不发请求，明确确认后才传 `confirm_side_effects: true`。服务端以当前记录的副作用标志为准。
 
