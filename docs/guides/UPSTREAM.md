@@ -28,7 +28,7 @@ MCP_DATABASE_URL="$OWNER_DSN" .venv/bin/kora-mcp init-db --provision-runtime
 | `MCP_UPSTREAM_WORKERS` | 至少一个管理实例配置大于零，负责执行测试、发现及清理过期授权 |
 | `MCP_ADMIN_URL` | 仅在 CLI 端设置，默认 `http://127.0.0.1:8765/admin/v1`，远程只允许 HTTPS，必须直连网关管理入口 |
 | `MCP_ADMIN_TOKEN_FILE` | CLI 可从本机文件读取管理令牌。优先于 CLI 环境中的 `MCP_ADMIN_TOKEN` |
-| `MCP_UPSTREAM_OAUTH_REDIRECT_URI` | 远程管理页使用同源 HTTPS 地址，例如 `https://admin.example.org/oauth/callback`。本机 127.0.0.1 管理页及 CLI 使用回环地址，无需设置 |
+| `MCP_UPSTREAM_OAUTH_REDIRECT_URI` | [公网授权](#公网授权)使用精确匹配的 HTTPS 地址。本机 127.0.0.1 管理页及 CLI 使用回环地址，无需设置 |
 
 ### 公网 HTTPS 和内网上游
 
@@ -127,7 +127,23 @@ MCP_DATABASE_URL="$RUNTIME_DSN" .venv/bin/kora-mcp serve
 
 若接入时报 `422 FORBIDDEN`，请查看页面显示的具体原因。授权码只能使用一次。未创建连接时，从「富途」重新发起，选择一个账户和行情查询即可。排查时只提供错误原因及请求 ID，切勿转发回调地址、授权码、Token 或请求体。
 
-**授权回调**　请使用 `http://127.0.0.1:8765` 访问本机管理页。浏览器须允许弹窗和同源 `BroadcastChannel`。远程部署需将管理页面及 `/oauth/callback` 放在同一受信 HTTPS 域名，配置完全匹配的回调地址。反向代理及日志平台应关闭回调查询串、请求体和令牌采集。管理令牌不会发往第三方，注册库中的访问令牌和刷新令牌不会返回页面。
+**本机授权**　请使用 `http://127.0.0.1:8765/admin/`。经 SSH 转发时使用浏览器所在机器的实际转发端口。管理页依照该端口生成回调，公网配置不影响本机或 CLI。授权时请允许弹窗和同源 `BroadcastChannel` 通信。
+
+### 公网授权
+
+按浏览器地址栏中的域名、端口和部署前缀设置 `MCP_UPSTREAM_OAUTH_REDIRECT_URI`，重启网关后刷新管理页。以下每个部署只选择一个回调地址。
+
+| 管理页 | 代理可转发的路径 | 回调地址 |
+|---|---|---|
+| `https://admin.example.org/admin/` | 根路径部署 | `https://admin.example.org/oauth/callback` |
+| `https://example.org/gateway/admin/` | 管理目录及独立回调 | `https://example.org/gateway/oauth/callback` |
+| `https://example.org/gateway/admin/` | 仅管理目录 | `https://example.org/gateway/admin/index.html` |
+
+代理把外部前缀剥离后转发到网关。保留浏览器发给 `GET /admin/v1/mcp-profiles` 的 `X-MCP-Admin-Base` 请求头。它携带以 `/admin/` 结尾的外部目录，仅供匹配预设。若代理改写 Host 和协议，网关侧使用 `http://127.0.0.1` 回环入口。保留外部 Host 的 HTTPS 入口应正确配置允许的 Host 和可信代理的协议转发。
+
+回调地址必须能直接接收 GET，保留查询串，避免登录跳转和规范化路径重定向。带 `state`、`code` 或 `error` 的 `admin/index.html` 请求只加载专用回调页，普通访问仍显示管理登录页。回调脚本和样式从同一部署前缀下的 `admin/` 加载。关闭代理及日志平台对回调查询串、请求体和认证头的采集。只在受信的管理域上部署。管理接口仍需独立令牌。
+
+若弹窗未出现，检查预设接口的 `redirect_uri` 是否与上表对应，并确认浏览器允许弹窗。若已在上游完成确认但页面超时，检查回调页面是否能加载 `oauth-callback.js`，以及原管理窗口是否仍然打开。排障时请勿分享带授权码的 URL。
 
 ### 远程网页搜索
 

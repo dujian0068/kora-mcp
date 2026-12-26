@@ -18,7 +18,8 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROME_PATH }); });
 after(async () => { await browser?.close(); });
 
-async function consolePage(t, dispatch) {
+async function consolePage(t, dispatch, gatewayBase = origin) {
+  const admin = new URL(gatewayBase + "/admin/");
   const page = await browser.newPage();
   const errors = [];
   t.after(async () => {
@@ -30,7 +31,9 @@ async function consolePage(t, dispatch) {
   await page.route("**/*", route => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.origin !== origin) return route.abort();
+    if (url.origin !== admin.origin || !url.pathname.startsWith(admin.pathname)) return route.abort();
+    // Match the proxy's public prefix and dispatch the path seen by the gateway.
+    url.pathname = "/admin/" + url.pathname.slice(admin.pathname.length);
     if (url.pathname.startsWith("/admin/v1/")) {
       const response = dispatch(request, url.pathname, url.searchParams);
       if (response?.json && request.method() === "GET") {
@@ -58,7 +61,7 @@ async function consolePage(t, dispatch) {
     const path = join(__dirname, "../../../src/kora_mcp_server/api/static", file);
     return route.fulfill({ path });
   });
-  await page.goto(origin + "/admin/");
+  await page.goto(admin.href);
   await page.fill("#token", "temp-admin");
   await page.click("#signin button");
   await page.locator("#console").waitFor();

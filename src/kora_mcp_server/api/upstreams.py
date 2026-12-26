@@ -222,16 +222,39 @@ async def read_record(request):
         return _response(request, await fetch(db, _id(request.path_params["sid"])))
 
 
-async def connection_profiles(request):
-    """Only the operator console receives presets and its own usable callback."""
-    query_params(request, [])
-    callback = str(request.base_url).rstrip("/") + "/oauth/callback"
+def _browser_callback(request):
+    """A proxy may strip the public prefix and replace Host with loopback."""
+    bases = request.headers.getlist("x-mcp-admin-base")
+    if not bases:
+        callback = str(request.base_url).rstrip("/") + "/oauth/callback"
+    else:
+        # The browser can only select the exact deployment setting. Never
+        # register a URL taken from a request header or forwarded host.
+        callback = os.getenv("MCP_UPSTREAM_OAUTH_REDIRECT_URI", "")
+        if len(bases) != 1 or not callback.startswith("https://"):
+            return None
+        base = bases[0]
+        if not base.endswith("/admin/") or callback not in (
+            base + "index.html", base.removesuffix("admin/") + "oauth/callback"
+        ):
+            return None
+        if request.url.scheme == "https":
+            if not callback.startswith(f"https://{request.url.netloc}/"):
+                return None
+        elif request.url.hostname != "127.0.0.1":
+            return None
     try:
         oauth.check_redirect(callback)
     except GatewayError:
-        callback = None
+        return None
+    return callback
+
+
+async def connection_profiles(request):
+    """Only the operator console receives presets and its own usable callback."""
+    query_params(request, [])
     return _response(request, {
-        "redirect_uri": callback,
+        "redirect_uri": _browser_callback(request),
         "profiles": {key: {
             "name": p.name, "endpoint": p.endpoint, "auth_type": p.auth_type,
             "scopes": list(p.scopes), "oauth_origin": p.oauth_origin,

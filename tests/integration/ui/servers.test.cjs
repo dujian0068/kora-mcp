@@ -7,19 +7,22 @@ const root = "/admin/v1/";
 const uuid = n => "7b27611a-11f3-4672-bbdc-00000000000" + n;
 const sid = uuid(1), iid = uuid(2), tid = uuid(3), itemTag = '"' + uuid(4) + '"';
 const origin = "http://127.0.0.1", callback = origin + "/oauth/callback", state = "s".repeat(43);
+const publicBase = "https://console.example.test/kora-mcp";
 const profiles = {
   futu: { name: "富途", endpoint: "https://mcp.futunn.com/mcp", oauth_origin: "https://webapi.futunn.com",
     auth_type: "oauth2", scopes: ["quote:read"] },
 };
 const custom = { name: "MarketFeed", endpoint: "https://feed.example.test/mcp/", auth_type: "query_token" };
-const flow = { flow_id: uuid(5), authorization_url: profiles.futu.oauth_origin + "/confirm?" +
-  new URLSearchParams({ state, redirect_uri: callback, scope: "quote:read", code_challenge_method: "S256" }) };
+const oauthFlow = redirectUri => ({ flow_id: uuid(5), authorization_url: profiles.futu.oauth_origin + "/confirm?" +
+  new URLSearchParams({ state, redirect_uri: redirectUri, scope: "quote:read", code_challenge_method: "S256" }) });
+const flow = oauthFlow(callback);
 const button = (page, scope, name) => page.locator(scope).getByRole("button", { name, exact: true });
 const ok = items => ({ json: { items, next_cursor: null } });
 const summary = ({ candidate, ...row }) => ({ ...row, read_only_hint: candidate?.read_only_hint ?? null });
 
 async function fixture(t, opts = {}) {
   const history = [];
+  const redirectUri = opts.redirectUri ?? callback;
   const tag = '"' + uuid(6) + '"';
   const server = { id: sid, ...(opts.futu ? profiles.futu : custom), etag: tag, enabled: true, credential_configured: true,
     private_key_pattern: opts.keyPattern || null,
@@ -40,8 +43,8 @@ async function fixture(t, opts = {}) {
     const value = req.postData() ? req.postDataJSON() : null;
     history.push({ route, method, value, headers: req.headers(), url: req.url() });
     if (path === api) return ok([]);
-    if (route === "mcp-profiles") return { json: { profiles, redirect_uri: callback } };
-    if (route === "mcp-oauth/start") return { json: opts.flow || flow };
+    if (route === "mcp-profiles") return { json: { profiles, redirect_uri: redirectUri } };
+    if (route === "mcp-oauth/start") return { json: opts.flow || oauthFlow(redirectUri) };
     if (route === "mcp-servers" && method === "GET") {
       if (params.get("cursor")) return ok([{ ...server, name: "第二页" }]);
       if (params.get("q")) return ok([]);
@@ -133,7 +136,7 @@ async function fixture(t, opts = {}) {
       item.published.enabled = true;
       return { status: 204, headers: { ETag: tag } };
     }
-  });
+  }, opts.gatewayBase);
   await page.click("nav [data-resource=servers]");
   await page.locator("#server-page").waitFor();
   t.after(() => {
@@ -488,18 +491,26 @@ test("authentication recovery follows the current server switch, credential type
   }
 });
 
-async function fakeLogin(page, answer) {
+async function fakeLogin(page, answer, redirectUri = callback) {
   const requests = [];
+  const admin = new URL("./", page.url());
+  const files = {
+    [new URL(redirectUri).pathname]: "oauth-callback.html",
+    [admin.pathname + "oauth-callback.js"]: "oauth-callback.js",
+    [admin.pathname + "admin.css"]: "admin.css",
+  };
   await page.context().route("**/*", route => {
     const req = route.request(), url = new URL(req.url());
     requests.push([url.origin, url.pathname, req.headers().authorization]);
     if (url.origin === profiles.futu.oauth_origin && url.pathname === "/confirm") {
-      return route.fulfill({ contentType: "text/html", body: '<a id="return" href="' + callback + "?" +
+      if (url.searchParams.get("redirect_uri") !== redirectUri) return route.abort();
+      return route.fulfill({ contentType: "text/html", body: '<a id="return" href="' + redirectUri + "?" +
         new URLSearchParams(answer) + '">返回网关</a>' });
     }
-    const name = { "/oauth/callback": "oauth-callback.html", "/admin/oauth-callback.js": "oauth-callback.js",
-      "/admin/admin.css": "admin.css" }[url.pathname];
-    if (url.origin === origin && name) return route.fulfill({ path: join(__dirname, "../../../src/kora_mcp_server/api/static", name) });
+    const name = files[url.pathname];
+    if (url.origin === admin.origin && name) {
+      return route.fulfill({ path: join(__dirname, "../../../src/kora_mcp_server/api/static", name) });
+    }
     return route.abort();
   });
   await page.click('[data-provider="futu"]');
@@ -526,6 +537,42 @@ test("Futu browser OAuth sends only quote:read and passes a single same-origin c
   assert.ok(!(await page.locator("body").innerText()).includes("demo-code"));
   assert.equal(await page.evaluate(() => sessionStorage.length + localStorage.length), 0);
 });
+
+for (const path of ["/admin/index.html", "/oauth/callback"]) {
+  test("Futu HTTPS proxy preserves the mount prefix through " + path, async t => {
+    const redirectUri = publicBase + path;
+    const { page, history } = await fixture(t, { gatewayBase: publicBase, redirectUri });
+    const profile = history.find(r => r.route === "mcp-profiles");
+    assert.equal(profile.headers["x-mcp-admin-base"], publicBase + "/admin/");
+    const { requests } = await fakeLogin(page, { state, code: "proxy-code" }, redirectUri);
+    await page.locator("#server-view .item-check").waitFor();
+    const start = history.find(r => r.route === "mcp-oauth/start");
+    assert.equal(start.value.redirect_uri, redirectUri);
+    const saved = history.filter(r => r.route === "mcp-servers" && r.method === "POST");
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].value.connection, { auth_type: "oauth2", endpoint: profiles.futu.endpoint,
+      flow_id: flow.flow_id, code: "proxy-code", state });
+    assert.ok(requests.every(r => !r[2]));
+    const returned = requests.filter(r => r[0] === new URL(publicBase).origin).map(r => r[1]);
+    for (const file of [path, "/admin/oauth-callback.js", "/admin/admin.css"]) {
+      assert.ok(returned.includes("/kora-mcp" + file), file);
+    }
+    assert.ok(!(await page.locator("body").innerText()).includes("proxy-code"));
+  });
+}
+
+for (const redirectUri of ["https://other.example.test/kora-mcp/admin/index.html",
+  "https://console.example.test/other/admin/index.html", "https://console.example.test/oauth/callback"]) {
+  test("Futu HTTPS proxy rejects a callback outside the console mount: " + redirectUri, async t => {
+    const { page, history } = await fixture(t, { gatewayBase: publicBase, redirectUri });
+    await page.context().route("**/*", route => route.abort());
+    await page.click('[data-provider="futu"]');
+    await page.click("#connect-submit");
+    await page.locator("#server-connect .error").filter({ hasText: /\S/ }).waitFor();
+    assert.ok(history.every(r => r.method === "GET"));
+    assert.ok(await page.isEnabled("#connect-submit"));
+  });
+}
 
 test("a rejected Futu scope shows the gateway reason and request ID without another authorization attempt", async t => {
   const { page, history } = await fixture(t, { scopeDenied: true });

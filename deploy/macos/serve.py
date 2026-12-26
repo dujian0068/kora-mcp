@@ -1,7 +1,5 @@
 """One macOS gateway with a loopback console and a restricted HTTPS listener."""
 
-import asyncio
-import errno
 import ipaddress
 import json
 import logging
@@ -9,7 +7,6 @@ import os
 import ssl
 import sys
 import time
-from functools import partial
 from pathlib import Path
 
 import psycopg
@@ -18,11 +15,11 @@ from starlette.responses import Response
 
 from kora_mcp.local.registry import plugin_handlers
 from kora_mcp_server.api.transport import RESOLVE
-from kora_mcp_server.app import GatewayServer, create_app
+from kora_mcp_server.app import create_app
+from kora_mcp_server.lan import DualListenerGateway as MacGateway
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL = "127.0.0.1"
-logger = logging.getLogger("kora_mcp")
 
 
 class ListenerBoundary:
@@ -47,44 +44,6 @@ class ListenerBoundary:
             return await Response(status_code=404)(scope, receive, send)
         scope["kora_mcp.hidden_handlers"] = self.private_handlers
         return await self.app(scope, receive, send)
-
-
-class MacGateway(GatewayServer):
-    """Both sockets share the ASGI lifespan, connections, task registry and shutdown."""
-
-    def __init__(self, config, lan, tls):
-        super().__init__(config)
-        self.lan = lan
-        self.tls = tls
-        self.lan_listener = None
-        self.retry_at = 0
-
-    async def on_tick(self, counter):
-        if await super().on_tick(counter):
-            return True
-        if self.lan_listener is not None or time.monotonic() < self.retry_at:
-            return False
-        # Uvicorn's sockets argument applies one TLS context to every socket.
-        # Attach the TLS socket to this same server with its own SSL context.
-        loop = asyncio.get_running_loop()
-        protocol = partial(self.config.http_protocol_class, config=self.config,
-                           server_state=self.server_state, app_state=self.lifespan.state, _loop=loop)
-        try:
-            listener = await loop.create_server(protocol, *self.lan, ssl=self.tls, backlog=self.config.backlog)
-        except OSError as exc:
-            if exc.errno != errno.EADDRNOTAVAIL:
-                logger.error("LAN listener failed: %s", exc)
-                return True
-            # At login Wi-Fi may not yet have the configured private address.
-            # Keep localhost usable and never fall back to a wildcard address.
-            if not self.retry_at:
-                logger.warning("Waiting for the configured LAN address")
-            self.retry_at = time.monotonic() + 10
-            return False
-        self.servers.append(listener)
-        self.lan_listener = listener
-        logger.info("LAN listener ready at https://%s:%d", *self.lan)
-        return False
 
 
 def addresses(cfg):

@@ -94,9 +94,10 @@ class GatewayServer(uvicorn.Server):
         await super().shutdown(sockets=sockets)
 
 
-def create_app(host: str, token: str | None = None, *, loopback_port: int | None = None) -> Starlette:
+def create_app(host: str, token: str | None = None, *, loopback_port: int | None = None,
+               extra_hosts: tuple[str, ...] = ()) -> Starlette:
     auth = GatewayAuth(host, token, loopback_port=loopback_port)
-    allowed = list(LOCAL) + [h + ":*" for h in LOCAL]
+    allowed = list(LOCAL) + [h + ":*" for h in LOCAL] + list(extra_hosts)
     allowed.extend(h.strip() for h in os.getenv("MCP_ALLOWED_HOSTS", "").split(",") if h.strip())
     default_timeout()  # Validate before accepting registrations.
     max_response = _byte_limit("MCP_MAX_RESPONSE_BYTES")
@@ -137,6 +138,11 @@ def create_app(host: str, token: str | None = None, *, loopback_port: int | None
     index = (STATIC / "index.html").read_text(encoding="utf-8")
 
     async def console(request):
+        # Restricted reverse proxies may publish only /admin/. Keep the
+        # authorization response out of the normal console and its assets.
+        if (request.scope["path"].endswith("/admin/index.html")
+                and any(k in request.query_params for k in ("state", "code", "error"))):
+            return await oauth_callback(request)
         return HTMLResponse(index, headers={"Cache-Control": "no-store"})
 
     async def oauth_callback(request):
@@ -206,8 +212,13 @@ def main() -> None:
         logging.getLogger(name).setLevel(logging.CRITICAL)
     host = os.getenv("MCP_HOST", "127.0.0.1")
     port = int(os.getenv("MCP_PORT", "8765"))
-    app = create_app(host)
-    server = GatewayServer(uvicorn.Config(app, host=host, port=port, access_log=False, workers=1))
+    if any(key.startswith("MCP_LAN_") for key in os.environ):
+        from .lan import private_server
+
+        server = private_server(host, port)
+    else:
+        app = create_app(host)
+        server = GatewayServer(uvicorn.Config(app, host=host, port=port, access_log=False, workers=1))
     try:
         server.run()
     except KeyboardInterrupt:

@@ -96,6 +96,27 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             create_app("127.0.0.1", "deployer")
 
     @running
+    async def test_invalid_mcp_group_stops_before_lookup(self):
+        self.enable_lookup()
+        for query in ("group=", "group=math&group=math", "group=math&group=time", "group=bad.name"):
+            with self.subTest(query=query):
+                response = await self.rpc("tools/call", {"name": "get_current_time"}, path="/mcp?" + query)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["code"], "INVALID_GROUP")
+        self.store.resolve.assert_not_awaited()
+
+    @running
+    async def test_selection_limit_across_header_lines_before_lookup(self):
+        self.enable_lookup()
+        names = ",".join(f"t{i}" for i in range(50))
+        headers = [*RPC.items(), (SELECT, names), (SELECT, "calculator")]
+        msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        response = await self.client.post("/mcp", headers=headers, json=msg)
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json()["code"], "TOO_MANY_NAMES")
+        self.store.resolve.assert_not_awaited()
+
+    @running
     async def test_batch_one_lookup_input_order_and_public_fields(self):
         self.enable_lookup()
         names = ["date_calculate", "no_tool", "calculator", "server_status"]

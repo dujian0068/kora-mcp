@@ -222,7 +222,8 @@ class ProtectedAPI:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
-        operator = self.auth.authenticate(request, management=self.role == "admin")
+        management = self.role == "admin" and not scope.get("kora_mcp.client_only")
+        operator = self.auth.authenticate(request, management=management)
         if request.app.state.draining:
             raise GatewayError(503, "SERVER_DRAINING", "实例正在停止接收新请求。")
         if self.role == "admin" and not operator:

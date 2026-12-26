@@ -67,7 +67,9 @@ export function setupServers({ api, readPage, main, showPage, testPublished }) {
   }
 
   async function enter(sid) {
-    config = await request("mcp-profiles");
+    const headers = location.protocol === "https:"
+      ? { "X-MCP-Admin-Base": new URL("./", import.meta.url).href } : {};
+    config = await request("mcp-profiles", "GET", undefined, headers);
     await list([null], {});
     $("#server-filters").reset();
     showPage("servers");

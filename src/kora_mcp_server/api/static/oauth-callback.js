@@ -2,6 +2,9 @@
 (() => {
   const query = new URLSearchParams(location.search);
   history.replaceState(null, "", location.pathname);
+  const script = document.currentScript.src;
+  const allowed = [new URL("../oauth/callback", script).href];
+  if (location.protocol === "https:") allowed.push(new URL("./index.html", script).href);
   document.addEventListener("DOMContentLoaded", () => {
     const show = (title, message) => {
       document.querySelector("#callback-title").textContent = title;
@@ -9,7 +12,7 @@
     };
     const invalid = () => show("未能完成授权", "请在同一浏览器的网关管理页面重新发起授权。");
     const state = query.get("state"), code = query.get("code"), iss = query.get("iss");
-    if (location.pathname !== "/oauth/callback" || !window.BroadcastChannel ||
+    if (!allowed.includes(location.href) || !window.BroadcastChannel ||
         !/^[A-Za-z0-9_-]{43}$/.test(state || "") ||
         [...query.keys()].some(key => query.getAll(key).length !== 1) ||
         query.has("error") === query.has("code") ||

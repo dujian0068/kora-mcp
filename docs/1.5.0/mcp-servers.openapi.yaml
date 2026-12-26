@@ -16,6 +16,12 @@ paths:
       operationId: listMcpConnectionProfiles
       summary: 返回管理页可选的服务预设和同源 OAuth 回调地址
       description: 需要网关管理令牌。预设不表示已有连接、有效凭据或已授予出站权限。回调地址不可用时返回 null。
+      parameters:
+        - in: header
+          name: X-MCP-Admin-Base
+          required: false
+          schema: {type: string, format: uri}
+          description: HTTPS 管理目录完整地址，以 /admin/ 结尾。仅用于匹配已配置的同源公网回调。回环管理页无需发送。
       responses:
         '200':
           description: 静态接入选项，不包含凭据或实际服务器记录

@@ -3,8 +3,13 @@ import { headerEditor } from "./server-headers.js";
 import { authLabels, id, match, notice, serverPath, show, work } from "./server-ui.js";
 
 async function authorize(request, target, origin, scopes, callback, { signal, progress }, extraHeaders) {
-  if (!callback || callback !== location.origin + "/oauth/callback" || !window.BroadcastChannel) {
-    throw Error("请使用本机 http://127.0.0.1:8765/admin/ 或已配置同源 HTTPS 回调的浏览器进行授权。");
+  const allowed = [new URL("../oauth/callback", import.meta.url).href];
+  if (location.protocol === "https:") allowed.push(new URL("./index.html", import.meta.url).href);
+  if (!allowed.includes(callback) || new URL(callback).origin !== location.origin) {
+    throw Error("当前管理页的授权回调未配置或地址不匹配。请核对 MCP_UPSTREAM_OAUTH_REDIRECT_URI 和代理路径。");
+  }
+  if (!window.BroadcastChannel) {
+    throw Error("当前浏览器不支持授权窗口通信，请使用支持 BroadcastChannel 的浏览器。");
   }
   // Open on the operator's click, before asynchronous authorization discovery.
   const popup = window.open("about:blank", "_blank", "popup,width=720,height=800");

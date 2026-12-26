@@ -57,7 +57,7 @@ docker compose --env-file .env -f deploy/compose.yaml up -d
 | `MCP_PUBLISHED_PORT` | Compose 宿主机端口，默认 `8765`。容器内仍为 `8765` |
 | `MCP_UPSTREAM_WORKERS` | 每个进程默认 4，范围 0–32。0 关闭该进程的执行器和调度器，至少保留一个可执行任务的实例 |
 | `MCP_UPSTREAM_CA` | 可选的额外信任 CA，指定进程可读的 PEM 文件路径。容器需另行只读挂载 |
-| `MCP_UPSTREAM_OAUTH_REDIRECT_URI` | 远程管理页的同源 HTTPS 回调，例如 `https://admin.example.org/oauth/callback`。本机回环授权无需填写 |
+| `MCP_UPSTREAM_OAUTH_REDIRECT_URI` | 管理页的完整、同源 HTTPS 回调。支持部署前缀及仅转发管理页的代理，见[公网授权](UPSTREAM.md#公网授权)。本机回环授权无需填写 |
 | `MCP_ADMIN_URL` | 管理 CLI 的 API 根地址，默认 `http://127.0.0.1:8765/admin/v1`。远程连接使用 HTTPS |
 | `MCP_ADMIN_TOKEN_FILE` | CLI 读取管理令牌的文件路径，优先于终端的 `MCP_ADMIN_TOKEN`。服务端仍由 `MCP_ADMIN_TOKEN` 配置 |
 
@@ -69,6 +69,9 @@ docker compose --env-file .env -f deploy/compose.yaml up -d
 | --- | --- |
 | `MCP_HOST`、`MCP_PORT` | 默认 `127.0.0.1`、`8765`。非回环监听必须配置 `MCP_TOKEN` |
 | `MCP_ALLOWED_HOSTS` | 附加允许的 Host，逗号分隔，例如 `gateway:8765`。反向代理应保留原始 Host 和正确的协议 |
+| `MCP_LAN_IP`、`MCP_LAN_PEER` | 可选内网直连。填写本机私有 IPv4 和唯一允许的对端私有 IPv4。启用时要求 `MCP_HOST=127.0.0.1` 并配置独立的客户端和管理员令牌 |
+| `MCP_LAN_CERT_FILE`、`MCP_LAN_KEY_FILE` | 内网 HTTPS 服务证书链及私钥的 PEM 路径。两端共用 `MCP_PORT`，本机入口仍为 HTTP |
+| `MCP_LAN_ADMIN_HOST` | 可选。受信对端兼做管理页代理时填写外部管理域名，含非默认端口，不带协议和路径。省略时内网禁用管理页和私有管理接口 |
 | `MCP_DATABASE_URL` | PostgreSQL 注册库连接串，初始化脚本见 [001_gateway.sql](../../src/kora_mcp_store/migrations/001_gateway.sql) |
 | `MCP_CONFIG_FILE` | 可选的启动 YAML 文件，按当前工作目录解析。Compose 默认加载本地示例，设为空字符串可关闭 |
 | `MCP_TOKEN` | 客户端共享的入口令牌。健康探针无需令牌 |

@@ -204,6 +204,22 @@ printf 'Authorization: Bearer %s\n' "$(cat "$dir/mcp.token")" |
 
 在 `.env` 给 `MCP_ALLOWED_HOSTS` 追加实际 Host，例如 `MCP_ALLOWED_HOSTS=gateway:8765,mcp.internal.example`。非默认端口需包含端口号。更新后执行 `docker compose --env-file .env -f deploy/compose.yaml up -d gateway` 并从 Kora 侧重跑第 3.3 节。允许 Host 只影响请求头校验，宿主机的端口绑定保持不变。Python 直接监听非回环地址时必须设置 `MCP_TOKEN`。
 
+### 4.1 使用网关自带的内网 HTTPS 监听
+
+当网关和调用服务位于两台主机时，Python 服务可在同一个进程下监听两个地址，复用数据库连接池和发现任务。示例中网关位于 `10.0.0.10`，只接收来自 `10.0.0.20` 的内网业务请求。本机探针和控制台仍使用 `http://127.0.0.1:8765`。两个入口均保留原有令牌校验。
+
+```sh
+export MCP_HOST=127.0.0.1 MCP_PORT=8765
+export MCP_LAN_IP=10.0.0.10 MCP_LAN_PEER=10.0.0.20
+export MCP_LAN_CERT_FILE=/etc/kora-mcp/lan.pem MCP_LAN_KEY_FILE=/etc/kora-mcp/lan.key
+# 同时通过部署环境提供独立的 MCP_TOKEN 和 MCP_ADMIN_TOKEN。
+kora-mcp serve
+```
+
+证书的 IP SAN 须包含内网地址。客户端信任相应的 CA 或指定证书，连接基址为 `https://10.0.0.10:8765`。仅向客户端分发公共证书。私钥留在网关，限制服务账号读取。到期前同步更新客户端信任，重启并验证。网络层也应限制允许的入站来源，尤其要检查云主机的公网地址映射。应用按实际对端 IP 校验，不接受转发头更改来源。
+
+通过内网 IP 作为 Host 访问时，客户端可调用 `/mcp`、批查和已发布目录，包括基于条件的启停。内网探针和私有管理接口不可用。如同一对端还需代理管理页，额外配置 `MCP_LAN_ADMIN_HOST=console.example.com`。代理应验证上游 TLS 证书，固定外部管理 Host，保留匹配的 HTTPS Origin，只发布管理路由。私有接口继续校验管理员令牌，OAuth 回调仍须与 `MCP_UPSTREAM_OAUTH_REDIRECT_URI` 完全一致。
+
 ## 5. 发布业务工具
 
 ### 5.1 登记、启停和配置变更
@@ -226,7 +242,7 @@ printf 'Authorization: Bearer %s\n' "$(cat "$dir/mcp.token")" |
 
 ### 5.2 接入 HTTP API 与远程 MCP
 
-远程 MCP 服务须使用 HTTPS 和独立凭据。按[网关接入指南](UPSTREAM.md)配置出站目标及库外密钥，再从管理页「MCP 服务器」、CLI 或私有 API 登记。浏览器 OAuth 使用管理端同源的 `/oauth/callback`。反向代理只在管理域提供该路径，关闭查询串、请求体和认证头采集。以下普通 HTTP API 示例匹配 [remote.yaml](../../examples/remote.yaml)，仅适用于**无需凭据**的受控测试服务。在 `.env` 中填写从网关容器可访问的实际地址。`127.0.0.1` 在容器中指向该容器自身。
+远程 MCP 服务须使用 HTTPS 和独立凭据。按[网关接入指南](UPSTREAM.md)配置出站目标及库外密钥，再从管理页「MCP 服务器」、CLI 或私有 API 登记。浏览器 OAuth 使用[管理端同源 HTTPS 回调](UPSTREAM.md#公网授权)。反向代理只在管理域提供该路径，关闭查询串、请求体和认证头采集。以下普通 HTTP API 示例匹配 [remote.yaml](../../examples/remote.yaml)，仅适用于**无需凭据**的受控测试服务。在 `.env` 中填写从网关容器可访问的实际地址。`127.0.0.1` 在容器中指向该容器自身。
 
 ```dotenv
 ORDERS_URL=http://orders.internal:8080

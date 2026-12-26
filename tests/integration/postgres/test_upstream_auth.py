@@ -107,7 +107,7 @@ class ProviderTests(UpstreamCase):
         self.assertEqual("https://" + url.netloc, self.profile.oauth_origin)
         query = parse_qs(url.query)
         self.assertEqual(query["scope"], [" ".join(self.profile.scopes)])
-        self.assertEqual(query["redirect_uri"], [REDIRECT])
+        self.assertEqual(query["redirect_uri"], [overrides.get("redirect_uri", REDIRECT)])
         self.assertEqual(query["code_challenge_method"], ["S256"])
         self.challenge = query["code_challenge"][0]
         return dict(endpoint=self.profile.endpoint, auth_type="oauth2", code=CODE, state=query["state"][0],
@@ -293,6 +293,20 @@ class ProviderTests(UpstreamCase):
         self.requests.clear()
         self.assertEqual((await self.scan(server, "failed"))["error_code"], "TARGET_DENIED")
         self.assertEqual(len(self.requests), 1)
+
+    @running
+    async def test_public_callback_matches_registration_authorization_and_token_exchange(self):
+        uri = "https://console.example.test/kora-mcp/admin/index.html"
+        with patch.dict(os.environ, MCP_UPSTREAM_OAUTH_REDIRECT_URI=uri):
+            for other in (uri + "?next=home", uri.replace("/kora-mcp", ""), uri.replace("console.", "other.")):
+                self.assertEqual((await self.start(422, redirect_uri=other))["code"], "OAUTH_REDIRECT_DENIED")
+            self.assertFalse(self.oauth_requests)
+            proof = await self.proof(redirect_uri=uri)
+            registered = [numbers.loads(r.content)["redirect_uris"] for r in self.oauth_requests
+                          if r.url.path == "/register"]
+            self.assertEqual(registered, [[uri]])
+            await self.register(proof)
+            self.assertEqual(self.token_requests[0]["redirect_uri"], [uri])
 
     @running
     async def test_oauth_pkce_and_no_plaintext_or_replay(self):
