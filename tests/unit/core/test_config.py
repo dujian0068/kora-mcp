@@ -90,13 +90,15 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(rejected.exception.status, 422)
         self.assertIn("本地代码指定", rejected.exception.message)
 
-    def test_examples_do_not_opt_in_to_external_or_document_access(self):
-        tools = read_config(PROJECT_ROOT / "examples/local.yaml")["tools"]
-        self.assertEqual({k for k, v in tools.items() if not v["enabled"]},
-                         {"web_fetch", "parse_document"})
-        builtins = discover()["tools"]
-        for key in ("web_fetch", "parse_document"):
-            self.assertEqual(tools[key], builtins[key])
+    def test_local_example_includes_current_builtins_and_requires_document_opt_in(self):
+        config = read_config(PROJECT_ROOT / "examples/local.yaml")
+        self.assertEqual(set(config["groups"]), {"time", "math", "documents"})
+        tools = config["tools"]
+        self.assertEqual(set(tools), {
+            "calculator", "convert_timezone", "date_calculate", "get_current_time", "parse_document",
+        })
+        self.assertEqual({k for k, v in tools.items() if not v["enabled"]}, {"parse_document"})
+        self.assertEqual(tools["parse_document"], discover()["tools"]["parse_document"])
 
     @patch.dict(os.environ, MCP_DEFAULT_TIMEOUT_MS="15000")
     def test_default_timeout_is_applied_only_when_omitted(self):

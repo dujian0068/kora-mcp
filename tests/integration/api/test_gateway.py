@@ -177,53 +177,37 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(denied.json()["error"]["data"]["request_id"], denied.headers["x-request-id"])
 
     @running
-    async def test_research_tools_precheck_discovery_and_opaque_continuation(self):
+    async def test_document_precheck_discovery_and_private_content(self):
         self.enable_lookup()
-        names = ["web_fetch", "parse_document"]
-        headers = {SELECT: ",".join(names)}
+        name = "parse_document"
+        headers = {SELECT: name}
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         docx(root / "report.docx")
-        self.enterContext(patch.dict(os.environ, MCP_WEB_ALLOWED_HOSTS="",
-                                     MCP_DOCUMENT_ROOT=""))
-        missing = await self.client.post(RESOLVE, headers=CLIENT, json=selected_ids(names))
-        self.assertEqual([v["valid"] for v in missing.json()["items"]], [False] * len(names))
+        self.enterContext(patch.dict(os.environ, MCP_DOCUMENT_ROOT=""))
+        missing = await self.client.post(RESOLVE, headers=CLIENT, json=selected_ids([name]))
+        self.assertEqual([v["valid"] for v in missing.json()["items"]], [False])
         self.assertEqual((await self.rpc(headers=headers)).json()["result"]["tools"], [])
-        for name in names:
-            unavailable = await self.rpc("tools/call", {"name": name})
-            self.assertEqual(unavailable.json()["error"]["data"]["code"], "TOOL_UNAVAILABLE")
+        unavailable = await self.rpc("tools/call", {"name": name})
+        self.assertEqual(unavailable.json()["error"]["data"]["code"], "TOOL_UNAVAILABLE")
 
-        self.enterContext(patch.dict(os.environ, MCP_WEB_ALLOWED_HOSTS="news.example",
-                                     MCP_DOCUMENT_ROOT=str(root)))
-        url = "https://news.example/report"
-        html = "<title>公告</title><nav>导航栏</nav><main>收入为123</main>".encode()
-        download = self.enterContext(patch("kora_mcp.tools.web.fetch._download",
-                                           return_value=(url, html, "text/html")))
+        self.enterContext(patch.dict(os.environ, MCP_DOCUMENT_ROOT=str(root)))
         with patch("kora_mcp.tools.documents.parse._open_document") as open_document:
-            batch = await self.client.post(RESOLVE, headers=CLIENT, json=selected_ids(names))
+            batch = await self.client.post(RESOLVE, headers=CLIENT, json=selected_ids([name]))
             self.assertTrue(batch.json()["all_valid"])
             listed = await self.rpc(headers=headers)
-            self.assertEqual([x["name"] for x in listed.json()["result"]["tools"]], names)
+            self.assertEqual([x["name"] for x in listed.json()["result"]["tools"]], [name])
             self.assertNotIn(str(root), batch.text + listed.text)
             open_document.assert_not_called()
-            download.assert_not_called()
 
-        async def call(name, **arguments):
-            result = (await self.rpc("tools/call", {"name": name, "arguments": arguments}, headers)).json()["result"]
-            self.assertFalse(result["isError"], result)
-            return result["structuredContent"]
-
+        arguments = {"document_ref": "report.docx", "section": "财务"}
         with self.assertLogs(level="DEBUG") as logs:
-            page = await call("web_fetch", url=url, max_chars=3)
-            self.assertTrue(page["truncated"])
-            self.assertEqual(page["final_url"], url)
-            rest = await call("web_fetch", url=url, max_chars=3, cursor=page["next_cursor"])
-            self.assertEqual(page["content"] + rest["content"], "收入为123")
-            self.assertIsNone(rest["next_cursor"])
             with patch("os.path.isdir", wraps=os.path.isdir) as isdir:
-                document = await call("parse_document", document_ref="report.docx", section="财务")
-            self.assertEqual(sum(c.args == (str(root),) for c in isdir.call_args_list), 1)
-            self.assertIn("收入 123", document["blocks"][0]["text"])
-        for private in (url, str(root), "收入 123"):
+                response = await self.rpc("tools/call", {"name": name, "arguments": arguments}, headers)
+        result = response.json()["result"]
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(sum(c.args == (str(root),) for c in isdir.call_args_list), 1)
+        self.assertIn("收入 123", result["structuredContent"]["blocks"][0]["text"])
+        for private in (str(root), "收入 123"):
             self.assertNotIn(private, str(logs.output))
 
     @running
@@ -231,27 +215,24 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.enable_lookup()
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         docx(root / "report.docx")
-        self.enterContext(patch.dict(os.environ, MCP_WEB_ALLOWED_HOSTS="news.example", MCP_DOCUMENT_ROOT=str(root)))
-        url = "https://news.example/report"
-        self.enterContext(patch("kora_mcp.tools.web.fetch._download", return_value=(url, b"abcdef", "text/plain")))
+        self.enterContext(patch.dict(os.environ, MCP_DOCUMENT_ROOT=str(root)))
 
         async def invoke(name, **arguments):
             response = await self.rpc("tools/call", {"name": name, "arguments": arguments}, {SELECT: name})
             return response.json()["result"]
 
-        for tool, args in (("web_fetch", {"url": url}), ("parse_document", {"document_ref": "report.docx"})):
-            left, right = tool + "_a", tool + "_b"
-            self.local[left] = self.local[right] = self.local[tool]
-            args["max_chars"] = 3
-            first, second = await asyncio.gather(invoke(left, **args), invoke(right, **args))
-            cursor = first["structuredContent"]["next_cursor"]
-            self.assertTrue(cursor)
-            self.assertNotEqual(cursor, second["structuredContent"]["next_cursor"])
-            denied = await invoke(right, cursor=cursor, **args)
-            self.assertTrue(denied["isError"])
-            self.assertEqual(json.loads(denied["content"][0]["text"])["code"], "INVALID_CURSOR")
-            continued = await invoke(left, cursor=cursor, **args)
-            self.assertFalse(continued["isError"])
+        left, right = "parse_document_a", "parse_document_b"
+        self.local[left] = self.local[right] = self.local["parse_document"]
+        args = {"document_ref": "report.docx", "max_chars": 3}
+        first, second = await asyncio.gather(invoke(left, **args), invoke(right, **args))
+        cursor = first["structuredContent"]["next_cursor"]
+        self.assertTrue(cursor)
+        self.assertNotEqual(cursor, second["structuredContent"]["next_cursor"])
+        denied = await invoke(right, cursor=cursor, **args)
+        self.assertTrue(denied["isError"])
+        self.assertEqual(json.loads(denied["content"][0]["text"])["code"], "INVALID_CURSOR")
+        continued = await invoke(left, cursor=cursor, **args)
+        self.assertFalse(continued["isError"])
 
     @running
     async def test_document_check_uses_execution_deadline_and_never_dispatches_late(self):
@@ -295,7 +276,9 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_preflight_bounds_slow_checks_and_shares_one_check_per_handler(self):
         self.enable_lookup()
         self.local["other_document"] = self.local["parse_document"]
-        names = ["parse_document", "calculator", "other_document", "web_fetch"]
+        names = ["parse_document", "calculator", "other_document", "get_current_time"]
+        checked_handlers = {"documents.parse", "time.get_current_time"}
+        self.enterContext(patch.object(local, "needs_check", checked_handlers.__contains__))
         release = Event()
         calls = []
 
@@ -311,8 +294,9 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(checked.status_code, 503)
                 self.assertEqual(checked.json()["code"], "CHECK_UNAVAILABLE")
                 listed = await self.rpc(headers={SELECT: ",".join(names)})
-                self.assertEqual([t["name"] for t in listed.json()["result"]["tools"]], ["calculator", "web_fetch"])
-                self.assertCountEqual(calls, ["documents.parse", "web.fetch"] * 2)
+                visible = [t["name"] for t in listed.json()["result"]["tools"]]
+                self.assertEqual(visible, ["calculator", "get_current_time"])
+                self.assertCountEqual(calls, ["documents.parse", "time.get_current_time"] * 2)
             finally:
                 release.set()
             recovered = await self.client.post(RESOLVE, headers=CLIENT, json=selected_ids(names))

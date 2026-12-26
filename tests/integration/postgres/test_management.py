@@ -147,8 +147,8 @@ class ManagementTests(ManagementCase):
         }
         names = list(self.data["tools"])
         defaults = {"calculator", "get_current_time", "convert_timezone", "date_calculate"}
-        optional = {"parse_document", "web_fetch"}
-        self.assertEqual(set(names), {prefix + name for name in defaults | optional})
+        all_tools = defaults | {"parse_document"}
+        self.assertEqual(set(names), {prefix + name for name in all_tools})
         headers = {**CALLER, "Accept": "application/json, text/event-stream"}
 
         async def check_visible(client, expected):
@@ -179,29 +179,27 @@ class ManagementTests(ManagementCase):
             self.assertNotEqual(current.headers["etag"], changed.headers["etag"])
 
         with TemporaryDirectory() as directory, patch.dict(
-            os.environ, MCP_WEB_ALLOWED_HOSTS="news.example",
-            MCP_DOCUMENT_ROOT=directory,
+            os.environ, MCP_DOCUMENT_ROOT=directory,
         ), patch.object(local, "invoke", new_callable=AsyncMock) as invoke:
             config = Path(directory) / "local.yaml"
             config.write_text(yaml.safe_dump(self.data, allow_unicode=True), encoding="utf-8")
             async with gateway(config) as client:
                 await check_visible(client, defaults)
-                for name in sorted(optional):
-                    await set_enabled(client, "tools", name, True)
-                await check_visible(client, defaults | optional)
-                await set_enabled(client, "groups", "web", False)
-                await check_visible(client, defaults | {"parse_document"})
+                await set_enabled(client, "tools", "parse_document", True)
+                await check_visible(client, all_tools)
+                await set_enabled(client, "groups", "math", False)
+                await check_visible(client, all_tools - {"calculator"})
                 result = await client.post("/mcp", headers=headers, json={
                     "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                    "params": {"name": prefix + "web_fetch", "arguments": {"url": "https://news.example/"}},
+                    "params": {"name": prefix + "calculator", "arguments": {"expression": "1+2"}},
                 })
                 self.assertEqual(result.status_code, 200, result.text)
                 self.assertEqual(result.json()["error"]["data"]["code"], "TOOL_UNAVAILABLE")
                 await set_enabled(client, "tools", "parse_document", False)
-                await check_visible(client, defaults)
+                await check_visible(client, defaults - {"calculator"})
             async with gateway(config) as client:
-                await check_visible(client, defaults)
-                group = await client.get(f"/admin/v1/groups/{prefix}web", headers=ADMIN)
+                await check_visible(client, defaults - {"calculator"})
+                group = await client.get(f"/admin/v1/groups/{prefix}math", headers=ADMIN)
                 self.assertFalse(group.json()["config"]["enabled"])
             invoke.assert_not_called()
 

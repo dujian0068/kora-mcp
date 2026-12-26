@@ -63,7 +63,7 @@ docker compose --env-file .env -f deploy/compose.yaml up -d
 
 ## 参数速查
 
-出站配置按执行方式分开。远程 MCP 使用 `MCP_UPSTREAM_TARGETS`，普通 HTTP API 使用 `MCP_SOURCE_BINDINGS`，本地网页读取使用 `MCP_WEB_ALLOWED_HOSTS`，只读业务库使用 `MCP_DATABASE_BINDINGS`。放行其中一种不会同时放行其余三种。
+出站配置按执行方式分开。远程 MCP 使用 `MCP_UPSTREAM_TARGETS`，普通 HTTP API 使用 `MCP_SOURCE_BINDINGS`，只读业务库使用 `MCP_DATABASE_BINDINGS`。放行其中一种不会同时放行其余两种。
 
 | 参数 | 用途 |
 | --- | --- |
@@ -83,10 +83,9 @@ docker compose --env-file .env -f deploy/compose.yaml up -d
 | `MCP_DATABASE_BINDINGS` | 以数据库来源名为键的只读查询范围、连接引用、行数和超时，见[接入只读 PostgreSQL](TOOLS.md#接入只读-postgresql) |
 | `INVENTORY_DSN` | 仅供示例的业务库连接字符串。实际值只注入运行环境，禁止放入工具配置 |
 | `MCP_SOURCE_REFS` | 仅兼容无凭据的端点环境变量名，逗号分隔。默认不开放 |
-| `MCP_WEB_ALLOWED_HOSTS` | 网页读取允许的精确域名，逗号分隔。不加协议、端口、通配符或路径。国际化域名使用 ASCII 编码 |
 | `MCP_DOCUMENT_ROOT`、`MCP_DOCUMENT_DIR` | 前者为服务器进程可读的专用根目录，后者只用于 Compose 只读挂载的宿主机路径 |
-| `MCP_CONTENT_CURSOR_KEY` | 网页和文档续读游标签名密钥。未设置时随机生成，仅在当前进程有效 |
-| `MCP_MAX_OUTBOUND_BYTES` | HTTP 映射和网页读取每跳的 URL（含查询串）、映射的业务请求头与 JSON 正文累计上限，默认 1048576 字节 |
+| `MCP_CONTENT_CURSOR_KEY` | 文档续读游标签名密钥。未设置时随机生成，仅在当前进程有效 |
+| `MCP_MAX_OUTBOUND_BYTES` | HTTP 映射的 URL（含查询串）、映射的业务请求头与 JSON 正文累计上限，默认 1048576 字节 |
 | `MCP_DEFAULT_TIMEOUT_MS` | 普通工具登记时的缺省值，默认 10000 毫秒，范围 1–300000。已有工具沿用数据库中的值。托管 MCP 工具的继承规则见下文 |
 | `MCP_DRAIN_MS` | 内建服务收到停服信号后的摘流等待时间，默认 1000 毫秒，范围 0–60000。设为 0 时跳过等待 |
 | `MCP_STOP_GRACE_PERIOD` | Compose 停服宽限上限，默认 380s，给摘流、在途调用和清理留出时间。请求处理结束后即可退出 |

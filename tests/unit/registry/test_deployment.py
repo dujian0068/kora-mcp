@@ -16,9 +16,8 @@ class DeploymentTests(unittest.IsolatedAsyncioTestCase):
         services = yaml.safe_load((PROJECT_ROOT / "deploy/compose.yaml").read_text())["services"]
         gateway = services["gateway"]
         self.assertNotIn("MCP_DOCUMENT_ROOT", gateway["environment"])
-        for key in ("MCP_WEB_ALLOWED_HOSTS", "MCP_CONTENT_CURSOR_KEY"):
-            self.assertEqual(gateway["environment"][key], "${" + key + ":-}")
-            self.assertNotIn(key, str(services["migrate"]))
+        self.assertEqual(gateway["environment"]["MCP_CONTENT_CURSOR_KEY"], "${MCP_CONTENT_CURSOR_KEY:-}")
+        self.assertNotIn("MCP_CONTENT_CURSOR_KEY", str(services["migrate"]))
         overlay = yaml.safe_load((PROJECT_ROOT / "deploy/compose.documents.yaml").read_text())
         extra = overlay["services"]["gateway"]
         mount, = extra["volumes"]

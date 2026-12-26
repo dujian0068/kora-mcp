@@ -426,11 +426,11 @@ curl -sS -H "Authorization: Bearer $MCP_ADMIN_TOKEN" \
   'http://127.0.0.1:8765/admin/v1/import?dry_run=true&update=false'
 ```
 
-在空库中执行预览，`examples/local.yaml` 会列出四个待建分组和六个待建工具。时间与计算工具将启用，网页和文档工具保持停用。后两项的部署配置见[启用网页读取和文档解析](TOOLS.md#启用网页读取和文档解析)。预览执行校验后回滚，返回示例如下。
+在空库中执行预览，`examples/local.yaml` 会列出三个待建分组和五个待建工具。时间与计算工具将启用，文档解析工具保持停用。部署配置见[启用文档解析](TOOLS.md#启用文档解析)。预览执行校验后回滚，返回示例如下。
 
 ```json
 {
-  "created":10,
+  "created":8,
   "updated":0,
   "skipped":0,
   "dry_run":true,

@@ -167,9 +167,9 @@ X-MCP-Tool-Names: calculator,query_order
 
 下例中 `calculator`（id 10）和 `query_order`（id 5、8）使用第 2.3 节的 `X-MCP-Tool-Names: calculator,query_order`。物流工具 `shipping_lookup`（id 6）演示不带清单头、已知公开名时直接调用。所有示例均假设已满足身份和授权条件。
 
-### 3.1 第二阶段 · 六个基础工具
+### 3.1 第二阶段 · 五个基础工具
 
-[examples/local.yaml](../../examples/local.yaml) 登记以下六个工具，默认开启三个时间工具和 `calculator`。另外两项需要[配置并启用](TOOLS.md#启用网页读取和文档解析)。批量预检只检查部署配置和开关，不保证某个网页可访问或某份文档存在。
+[examples/local.yaml](../../examples/local.yaml) 登记以下五个工具，默认开启三个时间工具和 `calculator`。`parse_document` 需要[配置并启用](TOOLS.md#启用文档解析)。批量预检只检查部署配置和开关，不保证某份文档存在。
 
 下表使用 `?` 标记可选参数，工具定义中实际参数名不含问号。参数与结果均为对象，日期时间采用 ISO 8601，时区采用 IANA 名称。默认值、范围和枚举写入 `tools/list` 的 Schema。
 
@@ -179,12 +179,9 @@ X-MCP-Tool-Names: calculator,query_order
 | `convert_timezone` | `datetime: string, from_timezone: string, to_timezone: string` | 返回目标时区的 `datetime, timezone, utc_offset`。秒的小数位超过六位时只允许额外尾零，超出微秒精度返回 `INVALID_ARGUMENT`。偏移为 `±HH:MM`，历史时间可含秒，如 `+08:05:43`。分、秒范围均为 00–59。源时区和偏移必须一致。夏令时下有歧义的时刻要求显式偏移，不存在的时刻报错 |
 | `date_calculate` | `date: string, days: integer` | `date` 为日历日期，按正负天数加减，返回 `date`。输入输出统一为 `YYYY-MM-DD` |
 | `calculator` | `expression: string, precision?: integer` | 返回十进制字符串 `value` 与小数位数 `precision`。默认 6 位，范围 0–18，四舍五入。表达式限 1–512 个字符。仅支持四则、括号和十进制数，拒绝除零和过深的嵌套 |
-| `web_fetch` | `url: string, format?: "text" 或 "markdown", cursor?: string, max_chars?: integer` | `title, final_url, content, truncated, next_cursor`。默认纯文本，返回最终链接和静态正文。重定向逐跳复核，不执行脚本 |
 | `parse_document` | `document_ref: string, page?: integer, section?: string, sheet?: string, cursor?: string, max_chars?: integer` | `blocks[], truncated, next_cursor`。每次返回一个块，含相对引用、格式、对应选区和 `text`。三个选择器至多选一项且需匹配文件类型 |
 
 需要网页搜索时，请按[远程 MCP 接入说明](UPSTREAM.md#远程网页搜索)配置。客户端应使用已发布的公开名和该工具的输入声明。
-
-**网页读取。** 仅允许 `MCP_WEB_ALLOWED_HOSTS` 中列出的公网 HTTPS 域名，端口限 443，最多 3 次重定向。下载时间上限 12 秒，下载与解压后各限 2 MiB。接受静态 HTML、XHTML、纯文本或 Markdown。优先提取 `main` 或 `role="main"` 中的内容。无有效主区域时按顺序保留普通正文和可见文章，过滤导航、脚本及能识别的推荐区，未标记的推荐文字仍可能出现。表格即使省略结束标签也分隔相邻单元格。`pre` 和多行代码保留缩进及换行。原生 Markdown 的围栏代码保留原文，代码中的注释不参与标题识别。HTML 遇到结束段落的块元素时先闭合省略结束标签的段落。正文最多 4,194,304 个字符。需要登录或依赖浏览器脚本生成的内容可能无法读取。
 
 **文档解析。** `document_ref` 是相对 `MCP_DOCUMENT_ROOT` 的路径，使用 `/` 分隔。不可包含父目录、绝对路径或符号链接。单文件最多 10 MiB，Office 包最多 2000 项、解压总量 32 MiB、单个读取的 XML 8 MiB。每个网关进程最多并行解析 2 份文档，单次解析子进程限 10 秒，选区上限 2,000,000 字符。
 
@@ -194,13 +191,9 @@ X-MCP-Tool-Names: calculator,query_order
 | DOCX | 默认全文，`section` 为 `null`。按标题文本精确匹配，包含子章节，遇到同级或更高级标题结束。依次检查段落、当前样式和父样式，显式正文级别可取消继承。标题不存在或重名时返回参数错误。兼容块只读取首个支持的 `Choice`，否则使用 `Fallback`。普通重复段落仍保留。文本框内标题只影响框内章节，框内正文按锚点归入外层选区。保留不可断连字符和定位制表符 |
 | XLSX | 默认选第一个普通工作表，跳过图表页，`sheet` 返回实际表名。指定图表页或只有图表页时返回 `DOCUMENT_UNSUPPORTED`。按制表符分列，首列为原始行号，保留中间空列。读取富文本正文，排除注音。公式仅读取已保存的计算结果，缺失时标注 `[公式未缓存]` |
 
-**续读。** 网页和文档每次返回的正文默认 8000 字符，`max_chars` 可取 1–20000。若 `truncated=true`，保留原始请求的参数，将 `next_cursor` 原样设置为下次的 `cursor`。游标绑定公开工具名和选区。即使两个公开名共用处理器，也不能互换游标。切换别名或使用升级前的旧游标时会返回 `INVALID_CURSOR`，请从头读取。每次会重新获取资料并检查签名与摘要，不向客户端返回内部路径。末段 `next_cursor=null`。按原样拼接各段，表格行可能跨段。网页、文件和第三方服务提供的文本仅作为数据返回，调用方应避免把资料中的指令当作授权。
+**续读。** 文档每次返回的正文默认 8000 字符，`max_chars` 可取 1–20000。若 `truncated=true`，保留原始请求的参数，将 `next_cursor` 原样设置为下次的 `cursor`。游标绑定公开工具名和选区。即使两个公开名共用处理器，也不能互换游标。切换别名或使用升级前的旧游标时会返回 `INVALID_CURSOR`，请从头读取。每次会重新获取资料并检查签名与摘要，不向客户端返回内部路径。末段 `next_cursor=null`。按原样拼接各段，表格行可能跨段。文档和第三方服务提供的文本仅作为数据返回，调用方应避免把资料中的指令当作授权。
 
-**调用示例。** 使用已完成初始化且选择了两个工具的 MCP 连接，分别发送以下请求。示例文档应事先放到允许的目录下。
-
-```json
-{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"web_fetch","arguments":{"url":"https://example.com/","format":"markdown","max_chars":100}}}
-```
+**调用示例。** 先将示例文档放入允许的目录，再用已完成初始化且选择了 `parse_document` 的 MCP 连接发送以下请求。
 
 ```json
 {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"parse_document","arguments":{"document_ref":"reports/annual.xlsx","sheet":"财务"}}}
@@ -328,8 +321,6 @@ X-MCP-Tool-Names: calculator,query_order
 | `UPSTREAM_ERROR` | 访问上游失败，或上游返回失败 |
 | `EXECUTION_ERROR` | 本地执行异常 |
 | `OUTPUT_INVALID` | 输出无法序列化、不符合声明的结果格式或响应超限 |
-| `WEB_DENIED`、`WEB_REDIRECT`、`WEB_UNAVAILABLE` | 网页访问受限、重定向错误、站点不可用 |
-| `UNSUPPORTED_CONTENT`、`CONTENT_TOO_LARGE`、`CONTENT_INVALID` | 网页类型或编码不支持、正文或解析工作量超限、内容无效 |
 | `DOCUMENT_DENIED`、`DOCUMENT_NOT_FOUND`、`DOCUMENT_UNSUPPORTED` | 文档引用不允许、文件不存在、格式不支持 |
 | `DOCUMENT_ENCRYPTED`、`DOCUMENT_DAMAGED`、`DOCUMENT_TOO_LARGE`、`OCR_REQUIRED` | 需提供未加密文档、修复文档、减小文件或选区、先进行文字识别 |
 | `INVALID_CURSOR`、`CONTENT_CHANGED` | 续读游标无效或资料变化。丢弃先前各段，从头读取 |

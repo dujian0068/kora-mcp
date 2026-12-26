@@ -58,7 +58,7 @@ docker compose --env-file .env -f deploy/compose.yaml ps -a
 
 ### 2. 验证一次完整调用
 
-默认的 [local.yaml](examples/local.yaml) 在空库登记六个工具，启用计算器和三个时间工具。以下示例使用网关镜像内已安装的 MCP SDK 和客户端令牌，依次验证初始化、按名发现、执行和结果解析，无需安装 Kora 或配置模型。
+默认的 [local.yaml](examples/local.yaml) 在空库登记五个工具，启用计算器和三个时间工具。以下示例使用网关镜像内已安装的 MCP SDK 和客户端令牌，依次验证初始化、按名发现、执行和结果解析，无需安装 Kora 或配置模型。
 
 ```bash
 docker compose --env-file .env -f deploy/compose.yaml exec -T gateway python - <<'PY'

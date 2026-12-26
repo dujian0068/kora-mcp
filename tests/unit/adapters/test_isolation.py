@@ -13,10 +13,15 @@ from kora_mcp.core.errors import ToolError
 
 
 class DeploymentCheckTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # Simulate two independently configured handlers and keep calculator on the fast path.
+        checked_handlers = {"documents.parse", "time.get_current_time"}
+        self.enterContext(patch.object(local, "needs_check", checked_handlers.__contains__))
+
     async def test_stalled_document_checks_do_not_hide_unrelated_tools_across_batches(self):
         tools = local.discover()["tools"]
         documents = {"parse_document": tools["parse_document"]}
-        other = {name: tools[name] for name in ("web_fetch", "calculator")}
+        other = {name: tools[name] for name in ("get_current_time", "calculator")}
         entered, release = threading.Event(), threading.Event()
         calls = []
 
@@ -79,7 +84,7 @@ class DeploymentCheckTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(check_document(), 1)
                 self.assertEqual(busy.exception.code, "TOOL_UNAVAILABLE")
                 self.assertFalse(await dispatch._configured("documents.parse", preflight=True))
-                self.assertTrue(await dispatch._configured("web.fetch", preflight=True))
+                self.assertTrue(await dispatch._configured("time.get_current_time", preflight=True))
                 waiting.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await waiting
@@ -115,18 +120,18 @@ class DeploymentCheckTests(unittest.IsolatedAsyncioTestCase):
                 running.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await running
-                self.assertFalse(await dispatch._configured("web.fetch", preflight=True))
+                self.assertFalse(await dispatch._configured("time.get_current_time", preflight=True))
                 self.assertFalse(slots.acquire(blocking=False))
                 with self.assertRaises(ToolError) as busy:
-                    await dispatch._configured("web.fetch", preflight=False)
+                    await dispatch._configured("time.get_current_time", preflight=False)
                 self.assertEqual(busy.exception.code, "TOOL_UNAVAILABLE")
                 self.assertTrue(await dispatch._configured("math.calculate", preflight=True))
             finally:
                 release.set()
             await asyncio.wrap_future(pool.submit(lambda: None))
             self.assertEqual(calls, ["documents.parse"])
-            self.assertTrue(await dispatch._configured("web.fetch", preflight=True))
-            self.assertEqual(calls, ["documents.parse", "web.fetch"])
+            self.assertTrue(await dispatch._configured("time.get_current_time", preflight=True))
+            self.assertEqual(calls, ["documents.parse", "time.get_current_time"])
 
 
 class OutputIsolationTests(unittest.IsolatedAsyncioTestCase):

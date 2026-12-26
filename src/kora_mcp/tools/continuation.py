@@ -1,4 +1,4 @@
-"""Stateless continuation for web and document content. Cursors never grant access."""
+"""Stateless continuation for document content. Cursors never grant access."""
 
 import base64
 import hmac
@@ -18,7 +18,7 @@ _PROCESS_KEY = secrets.token_bytes(32)
 
 
 def paged_output(**fields) -> dict:
-    """Web pages and document blocks always include both continuation fields."""
+    """Document results always include both continuation fields."""
     fields["truncated"] = {"type": "boolean", "description": "是否还有剩余内容可继续读取。"}
     fields["next_cursor"] = {"type": ["string", "null"], "description": "下一段的续读游标，读完时为 null。"}
     return {"type": "object", "properties": fields, "required": list(fields)}

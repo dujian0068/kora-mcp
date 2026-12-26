@@ -35,7 +35,7 @@ flowchart TB
     query --> dispatch["仅 tools/call<br/>按 kind 选择执行方式"]
     query --> store
     reg -->|保存记录| store
-    dispatch --> local["本地工具<br/>时间 · 计算<br/>网页 · 文档"]
+    dispatch --> local["本地工具<br/>时间 · 计算 · 文档"]
     dispatch --> mcp["远程 MCP 服务<br/>tools/call"]
     dispatch --> http["普通 HTTP 服务<br/>REST · OpenAPI 映射"]
     dispatch --> db["只读数据源<br/>参数化查询"]
@@ -133,7 +133,7 @@ flowchart TB
 
 启动补录只对真正插入的新工具核对文件中明确声明的分组及来源。如果数据库现状与文件声明不同，整批回滚并中止本次启动。只按名称引用而未声明的分组及来源沿用库中配置。没有新增依赖时，重启仍保留原有开关。
 
-例如，首次加载示例文件会启用 `math`、`time`、`web`、`documents` 四组，开启四个时间与计算工具，其余三个工具保持关闭。随后在后台停用 `calculator`，下一次调用立即受限。即使保留文件重启，仍保持停用。若先运行过 `discover`，已有停用项同样会保留，需在后台分别启用组和工具，或核对差异后显式导入更新。
+例如，首次加载示例文件会启用 `math`、`time`、`documents` 三组，开启四个时间与计算工具，文档解析工具保持关闭。随后在后台停用 `calculator`，下一次调用立即受限。即使保留文件重启，仍保持停用。若先运行过 `discover`，已有停用项同样会保留，需在后台分别启用组和工具，或核对差异后显式导入更新。
 
 恢复分组时，管理页展示开关仍开启的成员、来源和副作用。组内有启用成员时，提交须同时核对分组 ETag 与影响令牌。停用不要求预览。跨组迁移与 YAML 导入还要核对新旧来源的实际部署条件、成员写入令牌和本次启用清单。变更后需重新预览，具体条件和上限见[管理接口](guides/ADMIN.md)。
 
@@ -152,14 +152,11 @@ flowchart TB
 
 #### 2.1.1 需要部署配置的基础工具
 
-网页读取和文档解析由网关预装的本地处理器执行，均为 `kind=local`。工具开关和声明仍保存在现有表中。允许访问的域名和文档根目录由部署者提供，无需新增来源表或改变 DDL。处理器可声明只读的 `configured` 检查。预检、发现和调用都运行该检查，缺少配置只影响对应工具。预检不触发 DNS 解析或打开目标文档。网页搜索可按[远程 MCP 接入流程](guides/UPSTREAM.md#远程网页搜索)登记与发布。
+本地处理器可声明只读的 `configured` 检查。预检、发现和调用都运行该检查，缺少配置只影响对应工具。例如，文档解析需要部署者指定文档根目录，预检只检查目录是否可用，不打开目标文档。网页搜索可按[远程 MCP 接入流程](guides/UPSTREAM.md#远程网页搜索)登记与发布。
 
 批量预检和发现先校验每条路由，再按本地处理器去重并发检查部署条件。每项连同排队最多等待 1 秒，失败、超时或插件自行取消只影响依赖该处理器的条目。调用方取消仍会中止请求。每进程有 8 个独立检查线程，运行和排队合计最多 64 项。跨批次按处理器限制并发，同一处理器最多提交 2 项到线程池，含排队最多 16 项。过期任务出队即跳过，已运行任务在实际退出后释放名额。结果不跨请求缓存。真实调用重新查库并复核，使用工具自己的剩余时间。配置检查名额已满时，预检和发现只隐藏相关工具，真实调用返回 `result.isError=true` 和 `TOOL_UNAVAILABLE`。
 
-| 处理器 | 执行范围与限制 |
-| --- | --- |
-| [web.fetch](../src/kora_mcp/tools/web/fetch.py) | 每跳检查域名、协议和端口。解析出的地址须全部符合公网地址限制，连接使用核对后的数值地址，证书仍按域名验证。限制下载和解压体积，再[提取静态正文](../src/kora_mcp/tools/web/content.py) |
-| [documents.parse](../src/kora_mcp/tools/documents/parse.py) | 从专用目录逐级打开文件，不跟随符号链接。只将已打开的文件描述符和解析参数交给[一次性子进程](../src/kora_mcp/tools/documents/worker.py)，清空子进程环境，设置并发、体积和时间限制。超时或取消时回收进程 |
+[文档解析处理器](../src/kora_mcp/tools/documents/parse.py)从专用目录逐级打开文件，不跟随符号链接。只将已打开的文件描述符和解析参数交给[一次性子进程](../src/kora_mcp/tools/documents/worker.py)，清空子进程环境，设置并发、体积和时间限制。超时或取消时回收进程。
 
 [续读游标](../src/kora_mcp/tools/continuation.py) 通过签名绑定本次调用的公开工具名、来源、工具输入、内容摘要和下一段起点。同一底层处理器的不同别名不能交换游标。请求之间不缓存正文。续读重新校验可见性和来源，再取内容并验证摘要。默认密钥随进程重建而变化。跨副本续读时应共享签名密钥和文档挂载路径。详见 [MCP 契约](guides/MCP.md)。
 
@@ -539,7 +536,7 @@ flowchart TD
 | [protocol](../src/kora_mcp_server/api/protocol.py)、[identity](../src/kora_mcp_server/api/identity.py) | 发现、批查、执行 | 按 UUID 批查，调用时按公开名查路由并核对只读属性 |
 | [auth](../src/kora_mcp_server/api/auth.py)、[public_catalog](../src/kora_mcp_server/api/public_catalog.py) | 入口认证和目录 | 客户端凭据用于公开目录、全局启停、批查和 MCP。管理凭据用于完整配置、上游和发布。二者独立配置，均不改变工具协议 |
 | [本地处理器](../src/kora_mcp/local/__init__.py) | [注册与插件加载](../src/kora_mcp/local/registry.py)、[参数声明](../src/kora_mcp/local/arguments.py)、[数值核对](../src/kora_mcp/local/numeric.py)、[执行](../src/kora_mcp/local/execution.py) | 从可信模块取得声明，生成输入 Schema，在工作线程内校验并执行本地函数 |
-| [内置工具](../src/kora_mcp/tools/__init__.py) | [计算](../src/kora_mcp/tools/calculator.py)、[时间](../src/kora_mcp/tools/time.py)、网页和文档工具 | 通过本地声明登记 |
+| [内置工具](../src/kora_mcp/tools/__init__.py) | [计算](../src/kora_mcp/tools/calculator.py)、[时间](../src/kora_mcp/tools/time.py)、[文档解析](../src/kora_mcp/tools/documents/parse.py) | 通过本地声明登记 |
 | [调度](../src/kora_mcp/adapters/dispatch.py) | `available_routes`、`execute` | 配置检查不探测上游。实际调用只选择一个目标，由[输出模块](../src/kora_mcp/adapters/output.py)校验结果 |
 | [HTTP 适配器](../src/kora_mcp/adapters/http.py)、[已有环境绑定 MCP](../src/kora_mcp/adapters/mcp/legacy.py) | `invoke`、`discovery_session` | 使用共用的[出站连接](../src/kora_mcp/adapters/outbound.py)处理来源绑定和响应限制。远程 MCP 预览在一次会话内读取多页 |
 | [托管 MCP 调用](../src/kora_mcp/adapters/mcp/managed.py)、[连接策略](../src/kora_mcp/adapters/mcp/security.py) | `execute`、`Exchange` | 调用前复核数据库中的路由和凭据状态，按[托管路由准入条件](1.5.0/DESIGN.md#51-托管路由的准入条件)处理不可用来源 |
@@ -649,7 +646,7 @@ sequenceDiagram
 | 阶段 | 主要工作 | 对应需求与验收 |
 | --- | --- | --- |
 | 一 · 框架 | 保持现有握手与诊断，接入三张核心表，完成本地发现、按 ID 批量校验、选择性发现、分派与脱敏日志 | F01–F13，A01–A09、A26、A27 |
-| 二 · 基础工具 | 交付时间、计算、网页与文档四类工具，验证本地执行、外部依赖及截断处理 | T01、T02、T04、T05，A10–A13 |
+| 二 · 基础工具 | 交付时间、计算与文档三类工具，验证本地执行、文档访问及截断处理 | T01、T02、T05，A10、A11、A13 |
 | 三 · 通用集成 | HTTP 映射、OpenAPI 导入、只读数据库、远程 MCP 聚合，验证本地和远程共存及故障隔离 | I01–I04，A16–A19 |
 | 四 · 独立认证鉴权 | 单独验证身份、凭证轮换、工具可见性、按名拒绝、客户绑定与审计 | S01–S04，A14、A15、A20、A25 |
 | 四 · 平台化管理 | 单项维护、分页列表、授权与来源管理、调试和调用统计 | P01–P04，A21–A24 |

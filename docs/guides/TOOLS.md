@@ -18,19 +18,18 @@
 
 ### 通过远程 MCP 接入网页搜索
 
-需要搜索时，可在「MCP 服务器 → 自定义 MCP」接入[远程搜索服务](UPSTREAM.md#远程网页搜索)，发现后选择工具发布。升级旧实例时，移除启动 YAML 中绑定 `web.search` 的本地声明，再核对并删除旧登记。网关不会按名称批量删除已有工具。
+需要搜索时，可在「MCP 服务器 → 自定义 MCP」接入[远程搜索服务](UPSTREAM.md#远程网页搜索)，发现后选择工具发布。升级旧实例时，从启动 YAML 中移除已下线的本地网页搜索和提取工具声明，再按工具 ID 核对并删除对应的旧登记。网关不会按名称批量删除已有工具。
 
-### 启用网页读取和文档解析
+### 启用文档解析
 
-示例同时登记 `web_fetch` 和 `parse_document`，这两项默认停用。已有实例升级时先更新依赖或重建镜像，再使用上述示例作为 `MCP_CONFIG_FILE` 重启，只补缺项。使用自有配置文件的实例也可以运行 `.venv/bin/kora-mcp discover`，该命令新增的组和工具都需手动启用。无需修改数据库结构。
+示例中的 `parse_document` 默认停用。已有实例升级时先更新依赖或重建镜像，再使用上述示例作为 `MCP_CONFIG_FILE` 重启，只补缺项。使用自有配置文件的实例也可以运行 `.venv/bin/kora-mcp discover`，该命令新增的组和工具都需手动启用。无需修改数据库结构。
 
-1. 仅配置需要的工具。Python 进程通过环境变量读取配置，Compose 通过项目目录下的 `.env` 传入。不要把密钥写入 YAML 工具声明或提供给 Agent。
-2. 启动网关，在 `/admin/` 中确认分组已启用，再打开对应的工具开关。未配置的工具在批量校验中返回 `TOOL_UNAVAILABLE`，不影响其他工具。预检不会连接网页或读取具体文档。
+1. 按下表配置文档目录。Python 进程通过环境变量读取配置，Compose 通过项目目录下的 `.env` 传入。不要把密钥写入 YAML 工具声明或提供给 Agent。
+2. 启动网关，在 `/admin/` 中确认 `documents` 分组已启用，再打开 `parse_document` 的工具开关。未配置文档目录时，该工具在批量校验中返回 `TOOL_UNAVAILABLE`，不影响其他工具。预检不会读取具体文档。
 3. 从工具列表复制需要启用的工具 UUID，用 `.venv/bin/kora-mcp check --ids "$TOOL_ID"` 校验。多个 UUID 用空格分隔。
 
 | 工具与分组 | 部署配置 | 调用示例中的 arguments |
 | --- | --- | --- |
-| `web_fetch` · `web` | 设置 `MCP_WEB_ALLOWED_HOSTS=example.com,docs.python.org`。按实际需求列出精确域名，仅 HTTPS 443。远程搜索返回的网址仍须符合本地访问规则 | `{"url":"https://example.com/","format":"markdown","max_chars":100}` |
 | `parse_document` · `documents` | Linux 或 macOS 上设置 `MCP_DOCUMENT_ROOT` 为专用可读目录的绝对路径。按下文配置容器挂载 | `{"document_ref":"reports/annual.pdf","page":2}` |
 
 **容器文档目录**　先在宿主机创建专用目录，保证容器用户 UID 10001 可以读取。在 `.env` 设置 `MCP_DOCUMENT_DIR` 为该目录的绝对路径。启用[只读挂载配置](../../deploy/compose.documents.yaml)，容器内部使用 `/data/documents`。默认的 Compose 配置不会挂载宿主机文档。
@@ -41,7 +40,7 @@ docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.document
 
 当前实例内所有能调用该工具的客户端共享同一文档范围。只放入允许共享的材料，勿挂载项目根目录、用户主目录或密钥目录。工具不接收绝对路径、外部链接或任意文件上传，不执行公式和宏。仅有图像的 PDF 页需先做 OCR。
 
-**长内容续读**　`web_fetch` 与 `parse_document` 每次默认返回 8000 个字符。若 `truncated=true`，保留原始参数，把 `next_cursor` 作为下次的 `cursor`。续读需保持公开工具名和选区一致。切换别名、资料发生变化或使用升级前签发的游标时，请从头读取。多副本或跨重启续读需配置一致的随机 `MCP_CONTENT_CURSOR_KEY`，建议用 `python3 -c 'import secrets; print(secrets.token_hex(32))'` 生成并单独保存。未设置时仅当前进程的游标有效。完整字段与错误码见 [MCP 工具契约第 3.1 节](MCP.md)。
+**长内容续读**　`parse_document` 每次默认返回 8000 个字符。若 `truncated=true`，保留原始参数，把 `next_cursor` 作为下次的 `cursor`。续读需保持公开工具名和选区一致。切换别名、资料发生变化或使用升级前签发的游标时，请从头读取。多副本或跨重启续读需配置一致的随机 `MCP_CONTENT_CURSOR_KEY`，建议用 `python3 -c 'import secrets; print(secrets.token_hex(32))'` 生成并单独保存。未设置时仅当前进程的游标有效。完整字段与错误码见 [MCP 工具契约第 3.1 节](MCP.md)。
 
 ### 维护已登记的工具
 

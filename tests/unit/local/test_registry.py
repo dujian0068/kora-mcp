@@ -19,18 +19,18 @@ class LocalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(route["input_schema"]["required"], ["expression"])
         self.assertEqual(route["input_schema"]["properties"]["precision"]["default"], 6)
         self.assertTrue(all(not tool["enabled"] for tool in self.tools.values()))
-        optional = {"web_fetch", "parse_document"}
-        with patch.dict(os.environ, MCP_WEB_ALLOWED_HOSTS="", MCP_DOCUMENT_ROOT=""):
-            self.assertEqual({key for key, tool in self.tools.items() if not adapters.available(tool)}, optional)
-        with patch.dict(os.environ, MCP_WEB_ALLOWED_HOSTS="example.org",
-                        MCP_DOCUMENT_ROOT=os.path.dirname(os.path.abspath(__file__))):
+        with patch.dict(os.environ, MCP_DOCUMENT_ROOT=""):
+            unavailable = {key for key, tool in self.tools.items() if not adapters.available(tool)}
+            self.assertEqual(unavailable, {"parse_document"})
+        with patch.dict(os.environ, MCP_DOCUMENT_ROOT=os.path.dirname(os.path.abspath(__file__))):
             self.assertTrue(all(adapters.available(tool) for tool in self.tools.values()))
         self.assertFalse(adapters.available({**route, "target": {"handler": "os.getcwd"}}))
 
-    def test_retired_search_handler_is_absent_and_web_reading_remains(self):
-        self.assertNotIn("web_search", self.tools)
-        self.assertIsNone(local_registry.get_handler("web.search"))
-        self.assertEqual(self.tools["web_fetch"]["target"], {"handler": "web.fetch"})
+    def test_retired_web_handlers_are_not_registered(self):
+        for name, handler in (("web_search", "web.search"), ("web_fetch", "web.fetch")):
+            with self.subTest(name=name):
+                self.assertNotIn(name, self.tools)
+                self.assertIsNone(local_registry.get_handler(handler))
 
     def test_builtin_fields_include_descriptions_and_match_the_deployment_example(self):
         from kora_mcp.core.config import read_config

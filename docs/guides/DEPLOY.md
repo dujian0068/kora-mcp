@@ -65,7 +65,7 @@ docker compose --env-file .env -f deploy/compose.yaml ps -a
 | `migrate` | `Exited (0)` | 检查或创建核心表、补分组索引并配置运行账户。成功后退出 |
 | `gateway` | `healthy` | 以运行账户连接注册库，按启动文件补齐缺项，以 `/readyz` 判断就绪 |
 
-默认只发布 `127.0.0.1:8765`。[本地配置](../../examples/local.yaml) 在新库中登记六个业务工具，启用 `calculator`、`get_current_time`、`convert_timezone`、`date_calculate`。网页读取和文档解析默认停用。保留 `.env`、Compose 项目名和数据库卷，后续重启复用原数据。若要自行登记全部业务工具，可在首次启动前设置 `MCP_CONFIG_FILE=`，验收时换用自己的工具名。
+默认只发布 `127.0.0.1:8765`。[本地配置](../../examples/local.yaml) 在新库中登记五个业务工具，启用 `calculator`、`get_current_time`、`convert_timezone`、`date_calculate`。文档解析默认停用。保留 `.env`、Compose 项目名和数据库卷，后续重启复用原数据。若要自行登记全部业务工具，可在首次启动前设置 `MCP_CONFIG_FILE=`，验收时换用自己的工具名。
 
 ## 2. 用 Python 连接已有 PostgreSQL
 
@@ -271,7 +271,6 @@ docker compose --env-file .env -f deploy/compose.yaml exec -T gateway kora-mcp i
 | --- | --- | --- |
 | PostgreSQL 只读查询 | 独立业务库只读账户，配置 `INVENTORY_DSN`、`MCP_DATABASE_BINDINGS` 和[查询范围](DATABASE.md)。不要复用注册库凭据 | 核对获准的表、列和过滤字段。以已知记录核验结果，`numeric` 传入和返回字符串 |
 | [远程网页搜索](UPSTREAM.md#远程网页搜索) | 只放行选定的 MCP 主机，配置上游凭据 | 测试连接、发现并核对只读工具。实际搜索会向上游发送关键词，可能消耗额度 |
-| `web_fetch` | 设置精确域名列表 `MCP_WEB_ALLOWED_HOSTS`，仅 HTTPS 443 | 用允许域名的已知网页核对正文和续读 |
 | `parse_document` | Linux 或 macOS 上准备专用只读目录。Python 设置绝对路径 `MCP_DOCUMENT_ROOT`。Compose 设置宿主机 `MCP_DOCUMENT_DIR`，容器 UID 10001 需要读取权限 | 只放允许所有调用者共享的文件，按相对路径测试 |
 
 Compose 读取文档时使用[只读挂载配置](../../deploy/compose.documents.yaml)。后续启动、重建和更新均保留同一组 `-f` 参数。
@@ -280,7 +279,7 @@ Compose 读取文档时使用[只读挂载配置](../../deploy/compose.documents
 docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.documents.yaml up -d --build
 ```
 
-网页和文档需要跨重启或跨副本续读时，统一配置独立、稳定的 `MCP_CONTENT_CURSOR_KEY`。**每个上游都要单独执行一次无副作用的真实调用**。即使上游已经停机，批量校验仍可能返回有效。
+文档需要跨重启或跨副本续读时，统一配置独立、稳定的 `MCP_CONTENT_CURSOR_KEY`。**每个上游都要单独执行一次无副作用的真实调用**。即使上游已经停机，批量校验仍可能返回有效。
 
 ## 6. 备份、升级与回退
 
