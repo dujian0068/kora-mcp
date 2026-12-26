@@ -146,7 +146,10 @@ class ManagementTests(ManagementCase):
                       for name, tool in data["tools"].items()},
         }
         names = list(self.data["tools"])
-        defaults = {"calculator", "get_current_time", "convert_timezone", "date_calculate"}
+        defaults = {
+            "calculator", "get_current_time", "convert_timezone", "date_calculate",
+            "calculate_valuation", "calculate_market_metrics", "simulate_portfolio", "calculate_performance",
+        }
         all_tools = defaults | {"parse_document"}
         self.assertEqual(set(names), {prefix + name for name in all_tools})
         headers = {**CALLER, "Accept": "application/json, text/event-stream"}

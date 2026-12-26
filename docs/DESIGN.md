@@ -35,7 +35,7 @@ flowchart TB
     query --> dispatch["仅 tools/call<br/>按 kind 选择执行方式"]
     query --> store
     reg -->|保存记录| store
-    dispatch --> local["本地工具<br/>时间 · 计算 · 文档"]
+    dispatch --> local["本地工具<br/>时间 · 计算 · 文档 · 金融分析"]
     dispatch --> mcp["远程 MCP 服务<br/>tools/call"]
     dispatch --> http["普通 HTTP 服务<br/>REST · OpenAPI 映射"]
     dispatch --> db["只读数据源<br/>参数化查询"]
@@ -133,7 +133,7 @@ flowchart TB
 
 启动补录只对真正插入的新工具核对文件中明确声明的分组及来源。如果数据库现状与文件声明不同，整批回滚并中止本次启动。只按名称引用而未声明的分组及来源沿用库中配置。没有新增依赖时，重启仍保留原有开关。
 
-例如，首次加载示例文件会启用 `math`、`time`、`documents` 三组，开启四个时间与计算工具，文档解析工具保持关闭。随后在后台停用 `calculator`，下一次调用立即受限。即使保留文件重启，仍保持停用。若先运行过 `discover`，已有停用项同样会保留，需在后台分别启用组和工具，或核对差异后显式导入更新。
+例如，首次加载示例文件会启用七个分组，开启三个时间工具、计算器及[四个金融计算工具](guides/FINANCE.md)，文档解析工具保持关闭。随后在后台停用 `calculator`，下一次调用立即受限。即使保留文件重启，仍保持停用。若先运行过 `discover`，已有停用项同样会保留，需在后台分别启用组和工具，或核对差异后显式导入更新。
 
 恢复分组时，管理页展示开关仍开启的成员、来源和副作用。组内有启用成员时，提交须同时核对分组 ETag 与影响令牌。停用不要求预览。跨组迁移与 YAML 导入还要核对新旧来源的实际部署条件、成员写入令牌和本次启用清单。变更后需重新预览，具体条件和上限见[管理接口](guides/ADMIN.md)。
 
@@ -149,6 +149,8 @@ flowchart TB
 登记和运行时都要核对本地输入 Schema 与已安装函数的声明。处理器声明有副作用时，工具及其别名必须设置 `side_effects=true`。首次登记时可给只读处理器加上更保守的副作用标记。登记后读写属性和本地处理器均固定。允许修改标题、说明、注释和示例，字段名、必填项、默认值与取值约束必须匹配。比较 JSON 声明时区分布尔值与数字，工具层按严格 JSON 模式处理日期等类型。代码更新后旧声明若不匹配，预检、发现和调用均判为不可用。时间、计算等基础工具按普通本地工具管理。
 
 插件声明时递归检查嵌套模型，拒绝无法映射到公开字段的参数、同一输入名指向多个字段的别名和不满足约束的静态默认值。工具层在运行时检查动态默认值，不重复调用默认工厂。嵌套模型启用 `validate_default=True` 时，工具层在字段校验前后核对工厂产生的数值，拦截金额舍入及布尔值与整数的互换。对使用常量或枚举的声明，工具层在类型转换前按公开字段和嵌套结构核对原始 JSON，避免把布尔值和数字混用。转换为集合时核对元素数量、布尔和数字类型及元组内位置，拒绝会静默合并或改变类型的输入。
+
+[金融计算处理器](../src/kora_mcp/tools/finance/handlers.py)复用本地校验与执行线程池，通过[输入声明](../src/kora_mcp/tools/finance/contracts.py)检查各层对象和数组。四个入口接收一个 `data` 对象，分别执行估值、市场指标、组合和绩效计算。计算在独立的十进制上下文中进行，结果用 `json_result` 编为 JSON 字符串。缺少部分比较条件时返回 `status=partial`，此时 `isError=false`。非法输入返回 `INVALID_ARGUMENT`，不回显持仓标签和金额。
 
 #### 2.1.1 需要部署配置的基础工具
 
@@ -536,7 +538,7 @@ flowchart TD
 | [protocol](../src/kora_mcp_server/api/protocol.py)、[identity](../src/kora_mcp_server/api/identity.py) | 发现、批查、执行 | 按 UUID 批查，调用时按公开名查路由并核对只读属性 |
 | [auth](../src/kora_mcp_server/api/auth.py)、[public_catalog](../src/kora_mcp_server/api/public_catalog.py) | 入口认证和目录 | 客户端凭据用于公开目录、全局启停、批查和 MCP。管理凭据用于完整配置、上游和发布。二者独立配置，均不改变工具协议 |
 | [本地处理器](../src/kora_mcp/local/__init__.py) | [注册与插件加载](../src/kora_mcp/local/registry.py)、[参数声明](../src/kora_mcp/local/arguments.py)、[数值核对](../src/kora_mcp/local/numeric.py)、[执行](../src/kora_mcp/local/execution.py) | 从可信模块取得声明，生成输入 Schema，在工作线程内校验并执行本地函数 |
-| [内置工具](../src/kora_mcp/tools/__init__.py) | [计算](../src/kora_mcp/tools/calculator.py)、[时间](../src/kora_mcp/tools/time.py)、[文档解析](../src/kora_mcp/tools/documents/parse.py) | 通过本地声明登记 |
+| [内置工具](../src/kora_mcp/tools/__init__.py) | [计算](../src/kora_mcp/tools/calculator.py)、[时间](../src/kora_mcp/tools/time.py)、[文档解析](../src/kora_mcp/tools/documents/parse.py)、[金融计算](../src/kora_mcp/tools/finance/handlers.py) | 通过本地声明登记 |
 | [调度](../src/kora_mcp/adapters/dispatch.py) | `available_routes`、`execute` | 配置检查不探测上游。实际调用只选择一个目标，由[输出模块](../src/kora_mcp/adapters/output.py)校验结果 |
 | [HTTP 适配器](../src/kora_mcp/adapters/http.py)、[已有环境绑定 MCP](../src/kora_mcp/adapters/mcp/legacy.py) | `invoke`、`discovery_session` | 使用共用的[出站连接](../src/kora_mcp/adapters/outbound.py)处理来源绑定和响应限制。远程 MCP 预览在一次会话内读取多页 |
 | [托管 MCP 调用](../src/kora_mcp/adapters/mcp/managed.py)、[连接策略](../src/kora_mcp/adapters/mcp/security.py) | `execute`、`Exchange` | 调用前复核数据库中的路由和凭据状态，按[托管路由准入条件](1.5.0/DESIGN.md#51-托管路由的准入条件)处理不可用来源 |
@@ -646,7 +648,7 @@ sequenceDiagram
 | 阶段 | 主要工作 | 对应需求与验收 |
 | --- | --- | --- |
 | 一 · 框架 | 保持现有握手与诊断，接入三张核心表，完成本地发现、按 ID 批量校验、选择性发现、分派与脱敏日志 | F01–F13，A01–A09、A26、A27 |
-| 二 · 基础工具 | 交付时间、计算与文档三类工具，验证本地执行、文档访问及截断处理 | T01、T02、T05，A10、A11、A13 |
+| 二 · 基础工具 | 交付时间、计算器、文档和金融分析工具，验证本地执行、文档访问、截断处理和金融计算口径 | T01、T02、T05–T09，A10、A11、A13、A28 |
 | 三 · 通用集成 | HTTP 映射、OpenAPI 导入、只读数据库、远程 MCP 聚合，验证本地和远程共存及故障隔离 | I01–I04，A16–A19 |
 | 四 · 独立认证鉴权 | 单独验证身份、凭证轮换、工具可见性、按名拒绝、客户绑定与审计 | S01–S04，A14、A15、A20、A25 |
 | 四 · 平台化管理 | 单项维护、分页列表、授权与来源管理、调试和调用统计 | P01–P04，A21–A24 |

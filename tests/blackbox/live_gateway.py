@@ -10,9 +10,11 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
+import simplejson
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -60,7 +62,9 @@ class LiveGateway(unittest.TestCase):
         headers = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": VERSION}
         if names is not None:
             headers[SELECT] = names
-        resp = self.request("/mcp" + suffix, "POST", headers=headers, json=message, status=status)
+        headers["Content-Type"] = "application/json"
+        body = simplejson.dumps(message, use_decimal=True, allow_nan=False).encode()
+        resp = self.request("/mcp" + suffix, "POST", headers=headers, content=body, status=status)
         result = resp.json()
         if "jsonrpc" in result:
             self.assertEqual(result["id"], message["id"])
@@ -220,6 +224,23 @@ class LiveGateway(unittest.TestCase):
             self.assertEqual(self.call("calculator", expression=expr, precision=digits)["value"], expected)
         for expr, digits in [("1/0", 2), ("0", 19), ("0", True), ("1" * 513, 2)]:
             self.assertEqual(self.call("calculator", expression=expr, precision=digits)["code"], "INVALID_ARGUMENT")
+
+    def test_finance_examples_through_registered_routes(self):
+        cases = {
+            "calculate_valuation": ("valuation-scenarios", "valuation-models"),
+            "calculate_market_metrics": ("market",),
+            "simulate_portfolio": ("portfolio", "portfolio-fx"),
+            "calculate_performance": ("performance",),
+        }
+        tools = self.rpc("tools/list", names=",".join(cases))["result"]["tools"]
+        self.assertCountEqual([tool["name"] for tool in tools], cases)
+        for name, files in cases.items():
+            for filename in files:
+                with self.subTest(example=filename):
+                    path = Path(__file__).resolve().parents[2] / "examples" / "finance" / (filename + ".json")
+                    arguments = simplejson.loads(path.read_bytes(), use_decimal=True)
+                    payload = self.call(name, **arguments)
+                    self.assertEqual(payload["status"], "partial" if filename == "market" else "ok")
 
     def test_calendar(self):
         self.assertEqual(self.call("date_calculate", date="2024-03-01", days=-1), {"date": "2024-02-29"})

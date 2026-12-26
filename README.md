@@ -8,6 +8,7 @@ kora-mcp 是一个独立部署的 MCP 工具网关。应用只连接一个 `/mcp
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
+| 估值、行情分析、组合压力测试和绩效计算 | [四个本地计算工具](docs/guides/FINANCE.md) · [六份请求样例](examples/finance/) |
 | 在已有网关接入远程服务 | [管理页接入](docs/guides/UPSTREAM.md#2-在管理页接入) · [带 Cloudflare Access 的 WebSearch](docs/guides/UPSTREAM.md#附加请求头) |
 | 第一次部署 | [下方快速开始](#快速开始) · [使用现有 PostgreSQL](docs/guides/DEPLOY.md#2-用-python-连接已有-postgresql) · [Mac 单进程部署](docs/guides/DEPLOY.md#mac-单进程部署) |
 | 给应用或 Agent 接入工具 | [客户端指南](docs/guides/CLIENT.md) · [MCP 报文与错误码](docs/guides/MCP.md) |
@@ -58,7 +59,7 @@ docker compose --env-file .env -f deploy/compose.yaml ps -a
 
 ### 2. 验证一次完整调用
 
-默认的 [local.yaml](examples/local.yaml) 在空库登记五个工具，启用计算器和三个时间工具。以下示例使用网关镜像内已安装的 MCP SDK 和客户端令牌，依次验证初始化、按名发现、执行和结果解析，无需安装 Kora 或配置模型。
+默认的 [local.yaml](examples/local.yaml) 在空库登记九个工具，启用计算器、三个时间工具和四个金融计算工具。文档解析默认停用。以下示例使用网关镜像内已安装的 MCP SDK 和客户端令牌，依次验证初始化、按名发现、执行和结果解析，无需安装 Kora 或配置模型。
 
 ```bash
 docker compose --env-file .env -f deploy/compose.yaml exec -T gateway python - <<'PY'

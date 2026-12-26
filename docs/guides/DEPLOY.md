@@ -65,7 +65,7 @@ docker compose --env-file .env -f deploy/compose.yaml ps -a
 | `migrate` | `Exited (0)` | 检查或创建核心表、补分组索引并配置运行账户。成功后退出 |
 | `gateway` | `healthy` | 以运行账户连接注册库，按启动文件补齐缺项，以 `/readyz` 判断就绪 |
 
-默认只发布 `127.0.0.1:8765`。[本地配置](../../examples/local.yaml) 在新库中登记五个业务工具，启用 `calculator`、`get_current_time`、`convert_timezone`、`date_calculate`。文档解析默认停用。保留 `.env`、Compose 项目名和数据库卷，后续重启复用原数据。若要自行登记全部业务工具，可在首次启动前设置 `MCP_CONFIG_FILE=`，验收时换用自己的工具名。
+默认只发布 `127.0.0.1:8765`。[本地配置](../../examples/local.yaml) 在新库中登记九个工具，启用计算器、三个时间工具和[四个金融计算工具](FINANCE.md)。文档解析默认停用。保留 `.env`、Compose 项目名和数据库卷，后续重启复用原数据。若要自行登记全部业务工具，可在首次启动前设置 `MCP_CONFIG_FILE=`，验收时换用自己的工具名。
 
 ## 2. 用 Python 连接已有 PostgreSQL
 

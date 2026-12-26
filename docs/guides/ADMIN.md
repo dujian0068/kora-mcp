@@ -426,15 +426,18 @@ curl -sS -H "Authorization: Bearer $MCP_ADMIN_TOKEN" \
   'http://127.0.0.1:8765/admin/v1/import?dry_run=true&update=false'
 ```
 
-在空库中执行预览，`examples/local.yaml` 会列出三个待建分组和五个待建工具。时间与计算工具将启用，文档解析工具保持停用。部署配置见[启用文档解析](TOOLS.md#启用文档解析)。预览执行校验后回滚，返回示例如下。
+在空库中执行预览，`examples/local.yaml` 会列出七个待建分组和九个待建工具。时间、计算器和[金融计算工具](FINANCE.md)将启用，文档解析工具保持停用。部署配置见[启用文档解析](TOOLS.md#启用文档解析)。预览执行校验后回滚，返回示例如下。
 
 ```json
 {
-  "created":8,
+  "created":16,
   "updated":0,
   "skipped":0,
   "dry_run":true,
-  "will_enable":["calculator","convert_timezone","date_calculate","get_current_time"],
+  "will_enable":[
+    "calculate_market_metrics","calculate_performance","calculate_valuation","calculator",
+    "convert_timezone","date_calculate","get_current_time","simulate_portfolio"
+  ],
   "affected_tools":[],
   "preview_token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }

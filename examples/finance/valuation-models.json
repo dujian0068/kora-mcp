@@ -1,0 +1,60 @@
+{
+  "data": {
+    "security_id": "US:DEMO",
+    "issuer_type": "corporate",
+    "currency": "USD",
+    "unit": "百万美元、百万股",
+    "as_of": "2025-10-31",
+    "price": 20,
+    "price_as_of": "2025-10-31",
+    "capital_as_of": "2025-10-31",
+    "share_basis": {
+      "as_of": "2025-10-31",
+      "basis": "虚构样本，同日普通股股数与每股数据已核对，无需拆并股调整"
+    },
+    "capital": {
+      "shares": 100,
+      "excess_cash": 110,
+      "other_assets": 10,
+      "debt": 200,
+      "other_claims": 20
+    },
+    "models": {
+      "pe": {
+        "eps": 1.2,
+        "multiple": 16,
+        "basis": "虚构样本，下一年正常化利润与同口径同行倍数"
+      },
+      "pb": {
+        "bvps": 8,
+        "multiple": 2,
+        "basis": "虚构样本，账面资产可比且资本回报相近"
+      },
+      "ev_ebitda": {
+        "ebitda": 240,
+        "multiple": 9,
+        "basis": "虚构样本，租赁及资本密度相近的同业"
+      },
+      "ddm": {
+        "next_dividend": 0.9,
+        "equity_cost": 0.08,
+        "growth": 0.03,
+        "basis": "虚构成熟公司，预计派息可持续"
+      },
+      "dcf": {
+        "fcff": [
+          125,
+          138,
+          150
+        ],
+        "wacc": 0.085,
+        "growth": 0.025,
+        "ronic": 0.125,
+        "terminal_nopat": 190,
+        "discount_origin": "2025-10-31",
+        "first_flow_date": "2026-10-31",
+        "basis": "虚构三年现金流预测，第四年进入稳态，新增资本回报率 12.5%"
+      }
+    }
+  }
+}

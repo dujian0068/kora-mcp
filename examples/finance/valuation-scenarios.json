@@ -1,0 +1,32 @@
+{
+  "data": {
+    "as_of": "2025-12-31",
+    "currency": "CNY",
+    "unit": "百万",
+    "shares": 100,
+    "price": 12,
+    "price_as_of": "2025-12-31",
+    "capital_as_of": "2025-12-31",
+    "discount_origin": "2025-12-31",
+    "first_flow_date": "2026-12-31",
+    "share_basis": {"as_of": "2025-12-31", "basis": "虚构情景。报价与股数按同日同权普通股计，无需拆并股调整"},
+    "debt": 200,
+    "excess_cash": 80,
+    "other_assets": 20,
+    "other_claims": 10,
+    "scenarios": {
+      "回款承压": {
+        "fcff": [50, 65, 75], "wacc": 0.11,
+        "terminal_nopat": 90, "growth": 0.01, "ronic": 0.10
+      },
+      "基准": {
+        "fcff": [75, 88, 100], "wacc": 0.095,
+        "terminal_nopat": 130, "growth": 0.025, "ronic": 0.125
+      },
+      "周转改善": {
+        "fcff": [85, 100, 120], "wacc": 0.09,
+        "terminal_nopat": 150, "growth": 0.03, "ronic": 0.15
+      }
+    }
+  }
+}

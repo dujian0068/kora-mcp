@@ -14,7 +14,7 @@
 
 ## 文件加载与托管发布
 
-[本地示例配置](../../examples/local.yaml) 显式启用 `calculator`、`get_current_time`、`convert_timezone` 和 `date_calculate`。新增工具应先核对参数说明、超时及副作用。组和工具都启用后才对外生效。
+[本地示例配置](../../examples/local.yaml) 显式启用 `calculator`、`get_current_time`、`convert_timezone`、`date_calculate` 和[四个金融计算工具](FINANCE.md)。新增工具应先核对参数说明、超时及副作用。组和工具都启用后才对外生效。
 
 ### 通过远程 MCP 接入网页搜索
 

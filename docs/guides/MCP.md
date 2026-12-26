@@ -167,9 +167,9 @@ X-MCP-Tool-Names: calculator,query_order
 
 下例中 `calculator`（id 10）和 `query_order`（id 5、8）使用第 2.3 节的 `X-MCP-Tool-Names: calculator,query_order`。物流工具 `shipping_lookup`（id 6）演示不带清单头、已知公开名时直接调用。所有示例均假设已满足身份和授权条件。
 
-### 3.1 第二阶段 · 五个基础工具
+### 3.1 本地工具
 
-[examples/local.yaml](../../examples/local.yaml) 登记以下五个工具，默认开启三个时间工具和 `calculator`。`parse_document` 需要[配置并启用](TOOLS.md#启用文档解析)。批量预检只检查部署配置和开关，不保证某份文档存在。
+[examples/local.yaml](../../examples/local.yaml) 登记以下九个工具，默认启用八个。[金融计算工具指南](FINANCE.md)提供 `data` 的具体格式和六份可直接调用的示例。`parse_document` 需要[配置并启用](TOOLS.md#启用文档解析)。批量预检只检查部署配置和开关，不保证某份文档存在。
 
 下表使用 `?` 标记可选参数，工具定义中实际参数名不含问号。参数与结果均为对象，日期时间采用 ISO 8601，时区采用 IANA 名称。默认值、范围和枚举写入 `tools/list` 的 Schema。
 
@@ -179,6 +179,10 @@ X-MCP-Tool-Names: calculator,query_order
 | `convert_timezone` | `datetime: string, from_timezone: string, to_timezone: string` | 返回目标时区的 `datetime, timezone, utc_offset`。秒的小数位超过六位时只允许额外尾零，超出微秒精度返回 `INVALID_ARGUMENT`。偏移为 `±HH:MM`，历史时间可含秒，如 `+08:05:43`。分、秒范围均为 00–59。源时区和偏移必须一致。夏令时下有歧义的时刻要求显式偏移，不存在的时刻报错 |
 | `date_calculate` | `date: string, days: integer` | `date` 为日历日期，按正负天数加减，返回 `date`。输入输出统一为 `YYYY-MM-DD` |
 | `calculator` | `expression: string, precision?: integer` | 返回十进制字符串 `value` 与小数位数 `precision`。默认 6 位，范围 0–18，四舍五入。表达式限 1–512 个字符。仅支持四则、括号和十进制数，拒绝除零和过深的嵌套 |
+| `calculate_valuation` | `data: object`，选择 `scenarios` 或 `models` | 逐情景或逐模型返回每股价值、敏感性与比价条件 |
+| `calculate_market_metrics` | `data: object`，提供成对行情 | 同窗收益、回撤、波动率、成交容量及缺口说明 |
+| `simulate_portfolio` | `data: object`，提供现金、持仓及可选调仓与冲击 | 返回调仓前后权重、情景损益及限额差额 |
+| `calculate_performance` | `data: object`，提供净值与出入金 | 返回投资盈亏、时间及金额加权收益和可用的基准比较 |
 | `parse_document` | `document_ref: string, page?: integer, section?: string, sheet?: string, cursor?: string, max_chars?: integer` | `blocks[], truncated, next_cursor`。每次返回一个块，含相对引用、格式、对应选区和 `text`。三个选择器至多选一项且需匹配文件类型 |
 
 需要网页搜索时，请按[远程 MCP 接入说明](UPSTREAM.md#远程网页搜索)配置。客户端应使用已发布的公开名和该工具的输入声明。

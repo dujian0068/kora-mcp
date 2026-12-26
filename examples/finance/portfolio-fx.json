@@ -1,0 +1,16 @@
+{
+  "data": {
+    "cash": 1760,
+    "cash_details": {
+      "base_currency": "CNY",
+      "balances": {"CNY": 300, "USD": 80, "HKD": 1000},
+      "fx_rates": {"USD": 7, "HKD": 0.9},
+      "as_of": "2025-03-03",
+      "available_on": {"HKD": "2025-03-04"}
+    },
+    "positions": {"US:DEMO": 840},
+    "limits": {"min_cash": 900, "max_loss": 150},
+    "scenarios": {"汇率冲击": {"US:DEMO": -0.064}},
+    "cash_fx_shocks": {"汇率冲击": {"USD": -0.10, "HKD": -0.05}}
+  }
+}

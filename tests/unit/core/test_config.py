@@ -92,10 +92,13 @@ class ConfigTests(unittest.TestCase):
 
     def test_local_example_includes_current_builtins_and_requires_document_opt_in(self):
         config = read_config(PROJECT_ROOT / "examples/local.yaml")
-        self.assertEqual(set(config["groups"]), {"time", "math", "documents"})
+        self.assertEqual(set(config["groups"]), {
+            "time", "math", "documents", "company_research", "market_analysis", "risk_analysis", "performance_analysis",
+        })
         tools = config["tools"]
         self.assertEqual(set(tools), {
             "calculator", "convert_timezone", "date_calculate", "get_current_time", "parse_document",
+            "calculate_valuation", "calculate_market_metrics", "simulate_portfolio", "calculate_performance",
         })
         self.assertEqual({k for k, v in tools.items() if not v["enabled"]}, {"parse_document"})
         self.assertEqual(tools["parse_document"], discover()["tools"]["parse_document"])

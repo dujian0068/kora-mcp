@@ -1,0 +1,11 @@
+{
+  "data": {
+    "currency": "CNY",
+    "start": "2022-01-01",
+    "opening": 10000,
+    "periods": [
+      {"date": "2023-01-01", "before_flow": 12000, "flow": 12000, "benchmark_return": 0.02},
+      {"date": "2024-01-01", "before_flow": 21600, "flow": 0, "benchmark_return": 0.02}
+    ]
+  }
+}
